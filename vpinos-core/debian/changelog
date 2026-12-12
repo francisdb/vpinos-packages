@@ -1,3 +1,16 @@
+vpinos-core (1.1.44) trixie; urgency=medium
+
+  * Hyprland's commit-timing is now off (render:commit_timing_enabled =
+    false). With it on, Mesa's Vulkan driver (AMD, Intel and NVK) could
+    lock Visual Pinball's BGFX/Vulkan renderer at half the refresh rate,
+    30 fps on a 60 Hz screen, with the GPU mostly idle. Frames still wait
+    for vblank, so there's no tearing. New installs get it in the default
+    hyprland.conf; existing cabinets get the line added to
+    /etc/vpinos/hyprland.conf once by the update, unless the file already
+    sets it. It takes effect the next time Hyprland starts.
+
+ -- Superhac <superhac007@gmail.com>  Sat, 12 Dec 2026 15:58:29 -0600
+
 vpinos-core (1.1.43) trixie; urgency=medium
 
   * Capture Media now records the Backglass, the DMD (ScoreView) and the

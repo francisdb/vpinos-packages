@@ -110,6 +110,26 @@ EOF
                 touch "$STAMPS/volume-keys"
             fi
 
+            # Commit-timing off (core 1.1.44): same scheme as the volume
+            # keys above. The one-line render: form works appended at the
+            # end, outside the kiosk/windowed `# hyprlang if` blocks, so
+            # both modes get it. A file that already sets it (a fresh
+            # seed, or edited by hand) is only stamped.
+            if [ ! -e "$STAMPS/commit-timing" ]; then
+                conf=/etc/vpinos/hyprland.conf
+                if [ -f "$conf" ] && ! grep -q 'commit_timing_enabled' "$conf"; then
+                    cat >> "$conf" <<'EOF'
+
+# Commit-timing off -- Mesa's Vulkan driver can otherwise lock VPX
+# (BGFX/Vulkan) at half the refresh rate. Frames still pace to vblank
+# through fifo-v1. Read only at Hyprland startup.
+render:commit_timing_enabled = false
+EOF
+                fi
+                mkdir -p "$STAMPS"
+                touch "$STAMPS/commit-timing"
+            fi
+
             setup_vpinfe
 
             # The menu, launcher and fetch service append to these as
