@@ -326,6 +326,23 @@ action_capture_media() {
     pause
 }
 
+# Setup/Configuration > VPX > VPXMedia: vpinos-vpxmedia send | download
+# | undo, right in this terminal like Update, so its login prompt, its
+# "download these?" question and its progress stay on screen. It runs
+# as this user and logs to /var/log/vpinos-menu.log itself.
+action_vpxmedia() {
+    what=${1:-send}
+    case "$what" in
+        send|download|undo) ;;
+        *) echo "vpinos-menu-actions: vpxmedia send|download|undo" >&2; return 2 ;;
+    esac
+    log "selected setup/vpx/vpxmedia $what"
+    /usr/libexec/vpinos/vpinos-vpxmedia "$what"
+    log "vpinos-vpxmedia $what exited $?"
+    echo
+    pause
+}
+
 # --gamepadtest: vpinfe's own controller-mapping mode. Routed through
 # vpinos-launch the same as plain vpinfe -- still a real Wayland client
 # needing Hyprland up, just given an extra flag. Distinct client_name for

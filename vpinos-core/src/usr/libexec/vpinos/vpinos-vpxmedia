@@ -1,0 +1,1161 @@
+#!/usr/bin/python3 -B
+"""Setup/Configuration > VPX > VPXMedia: table media from the VPXMedia
+library (https://media.vpinplay.com), through its sync API
+(https://media.vpinplay.com/api-spec, format 1). notes/vpxmedia-plan.md
+has the design.
+
+The website makes the choices; this only reports what the cabinet has
+and carries out what was chosen. Both steps are manual:
+
+  vpinos-vpxmedia send [--dry-run]
+      Scans the tables and uploads the list (folder names, file names,
+      tagged media with size and SHA-1; never paths or file contents),
+      then prints the match summary and the review link. The person opens
+      the link, picks media and clicks "Send to cabinet".
+      --dry-run: prints the scan, sends nothing.
+  vpinos-vpxmedia download [--dry-run] [--yes] [<scan>]
+      Takes the newest scan that was sent to the cabinet, shows what it
+      adds and replaces, asks, downloads, checks each file's size and
+      SHA-1, and reports back. A file it replaces is moved to
+      <tables folder>/.vpxmedia-backup/<scan>/<table>/medias/, never
+      deleted. The backups of the last 3 downloads are kept.
+  vpinos-vpxmedia undo [<scan>]
+      Takes a download back: removes the files it put in (unless they
+      were changed since) and puts the backups back.
+  vpinos-vpxmedia login
+      Asks for the account's username and password and saves the
+      account's API key (the password is never stored). Every other
+      command does this by itself when there's no key or the key stopped
+      working.
+  vpinos-vpxmedia list
+      The account's scans, and what was done with each here.
+  vpinos-vpxmedia auto-missing <scan>
+      Makes the plan without the website: the library's main file of
+      every type a sure-matched table has none of. For testing.
+
+Tables are the folders VPX's frontend lists tables from
+([Frontend] TableFolders in VPinballX.ini, folders separated by ";",
+~/tables when it isn't set), searched all the way down. A table is a
+folder that holds a .vpx (or a folder pack, with manifest.json). The
+folders those tables sit in are sent as the scan's "roots", each with a
+short label that stays the same from scan to scan (state.json).
+
+Runs as the user. Files:
+  ~/.config/vpinos/vpxmedia/key          the API key, mode 600
+  ~/.config/vpinos/vpxmedia/state.json   client id, root labels,
+                                         remembered matches, sent scans
+  ~/.cache/vpinos/vpxmedia/hashes.json   SHA-1 cache (path, size, mtime)
+  ~/.local/state/vpinos/vpxmedia/<scan>.json
+                                         a download's journal: its plan
+                                         and every step, for resume and
+                                         undo
+"""
+
+import getpass
+import gzip
+import hashlib
+import http.cookiejar
+import json
+import os
+import secrets
+import shutil
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+# VPXMEDIA_URL is for the tests' fake server only.
+BASE = os.environ.get("VPXMEDIA_URL", "https://media.vpinplay.com").rstrip("/")
+API = BASE + "/api/v1"
+
+DEFAULT_TABLES = os.path.expanduser("~/tables")
+PREFDIR = "/usr/libexec/vpinos/vpinos-vpx-prefdir"
+MENU_LOG = "/var/log/vpinos-menu.log"
+
+CONFIG = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"),
+                      "vpinos", "vpxmedia")
+KEY_FILE = os.path.join(CONFIG, "key")
+STATE_FILE = os.path.join(CONFIG, "state.json")
+CACHE_FILE = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"),
+                          "vpinos", "vpxmedia", "hashes.json")
+JOURNALS = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"),
+                        "vpinos", "vpxmedia")
+
+BACKUP = ".vpxmedia-backup"
+KEEP_BACKUPS = 3
+MAX_ROOTS = 20
+MAX_TABLES = 5000
+MAX_MEDIA = 200
+GZIP_OVER = 64 * 1024
+SENT_SCANS_KEPT = 20
+TIMEOUT = 60
+
+# Folders VPX's frontend never looks for tables in (TableCatalog::ScanFolder
+# in the vpinball fork; it also skips every folder starting with ".", which
+# is why .vpxmedia-backup/ never shows up as tables). medias.replaced is
+# vpinos-capture-media's backup folder.
+ASSET_FOLDERS = {"medias", "cache", "user", "autosave", "music", "altsound", "altcolor",
+                 "pinmame", "pupvideos", "serum", "vni", "scripts", "dmd", "medias.replaced"}
+
+
+class Error(Exception):
+    """Something to tell the person; ends the command."""
+
+
+class AuthError(Error):
+    """401: no key, a wrong or replaced key, or a disabled account."""
+
+
+def log(text):
+    try:
+        with open(MENU_LOG, "a") as f:
+            f.write("%s: vpinos-vpxmedia: %s\n" % (time.strftime("%Y-%m-%dT%H:%M:%S%z"), text))
+    except OSError:
+        pass
+
+
+def say(text=""):
+    print(text, flush=True)
+
+
+def human(size):
+    size = float(size or 0)
+    for unit in ("B", "KB", "MB", "GB"):
+        if size < 1024 or unit == "GB":
+            return ("%d %s" % (size, unit)) if unit == "B" else ("%.1f %s" % (size, unit))
+        size /= 1024
+
+
+def version():
+    try:
+        out = subprocess.run(["dpkg-query", "-W", "-f", "${Version}", "vpinos-core"],
+                             capture_output=True, text=True, timeout=10).stdout.strip()
+        return out or "dev"
+    except (OSError, subprocess.SubprocessError):
+        return "dev"
+
+
+# --- Files ------------------------------------------------------------------
+
+def read_json(path, default):
+    try:
+        with open(path) as f:
+            data = json.load(f)
+        return data if isinstance(data, type(default)) else default
+    except (OSError, ValueError):
+        return default
+
+
+def write_json(path, data, mode=0o644):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = "%s.tmp-%d" % (path, os.getpid())
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
+    with os.fdopen(fd, "w") as f:
+        json.dump(data, f, indent=1, sort_keys=True)
+        f.write("\n")
+    os.replace(tmp, path)
+
+
+def load_state():
+    state = read_json(STATE_FILE, {})
+    if not isinstance(state.get("client_id"), str) or not state["client_id"]:
+        state["client_id"] = secrets.token_hex(16)
+    for key in ("labels", "matches", "scans"):
+        if not isinstance(state.get(key), dict):
+            state[key] = {}
+    return state
+
+
+def save_state(state):
+    os.makedirs(CONFIG, mode=0o700, exist_ok=True)
+    write_json(STATE_FILE, state)
+
+
+def read_key():
+    try:
+        with open(KEY_FILE) as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
+def save_key(key):
+    os.makedirs(CONFIG, mode=0o700, exist_ok=True)
+    tmp = KEY_FILE + ".tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(key + "\n")
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, KEY_FILE)
+
+
+# --- HTTP -------------------------------------------------------------------
+
+USER_AGENT = "vpinos-vpxmedia/" + version()
+
+
+def _error_text(body):
+    try:
+        return json.loads(body.decode("utf-8", "replace")).get("error") or ""
+    except (ValueError, AttributeError):
+        return body.decode("utf-8", "replace")[:200].strip()
+
+
+def request(method, url, body=None, key=None, opener=None, tries=3):
+    """JSON in and out. Network errors are retried with back-off; a 429
+    is waited out when the wait is short. Returns (status, data) for
+    2xx and 409; raises AuthError for 401 and Error for the rest."""
+    headers = {"User-Agent": USER_AGENT, "Accept": "application/json"}
+    data = None
+    if body is not None:
+        data = json.dumps(body).encode()
+        headers["Content-Type"] = "application/json"
+        if len(data) > GZIP_OVER:
+            data = gzip.compress(data)
+            headers["Content-Encoding"] = "gzip"
+    if key:
+        headers["Authorization"] = "Bearer " + key
+    open_url = (opener or urllib.request.build_opener()).open
+    delay = 2
+    for attempt in range(1, tries + 1):
+        req = urllib.request.Request(url, data=data, headers=headers, method=method)
+        try:
+            with open_url(req, timeout=TIMEOUT) as resp:
+                raw = resp.read()
+                return resp.status, (json.loads(raw) if raw.strip() else {})
+        except urllib.error.HTTPError as e:
+            raw = e.read()
+            text = _error_text(raw)
+            if e.code == 401:
+                raise AuthError(text or "not logged in")
+            if e.code == 409:
+                try:
+                    return 409, json.loads(raw)
+                except ValueError:
+                    return 409, {"error": text}
+            if e.code == 429:
+                wait = e.headers.get("Retry-After") or ""
+                try:
+                    wait = int(float(wait))
+                except ValueError:
+                    wait = 60
+                if wait <= 60 and attempt < tries:
+                    say("The service is busy, waiting %d s..." % wait)
+                    time.sleep(wait)
+                    continue
+                raise Error("Too many requests to VPXMedia. Try again in %d minutes." % max(1, wait // 60))
+            if e.code >= 500 and attempt < tries:
+                time.sleep(delay)
+                delay *= 2
+                continue
+            raise Error("VPXMedia said %d: %s" % (e.code, text or e.reason))
+        except (urllib.error.URLError, OSError, ValueError) as e:
+            if attempt < tries:
+                time.sleep(delay)
+                delay *= 2
+                continue
+            reason = getattr(e, "reason", e)
+            raise Error("Couldn't reach VPXMedia (%s). Check the network." % reason)
+    raise Error("Couldn't reach VPXMedia.")
+
+
+class Client:
+    """The API with the saved key. A 401 logs in again (when someone is
+    at the keyboard) and retries the call once."""
+
+    def __init__(self, interactive=True):
+        self.key = read_key()
+        self.interactive = interactive
+
+    def call(self, method, path, body=None):
+        if not self.key:
+            self.login("No VPXMedia account is set up on this cabinet yet.")
+        try:
+            return request(method, API + path, body, key=self.key)
+        except AuthError:
+            self.login("VPXMedia didn't accept the saved key (it was replaced, or the account changed).")
+            return request(method, API + path, body, key=self.key)
+
+    def login(self, why=""):
+        if not self.interactive or not sys.stdin.isatty():
+            raise AuthError((why + " " if why else "") + "Run: vpinos-vpxmedia login")
+        if why:
+            say(why)
+        self.key = login()
+
+
+def login():
+    """POST /api/login with a cookie jar, then GET /api/me/key with the
+    session cookie. Only the key is kept; the cookie and the password
+    are forgotten."""
+    say("Log in with your account at %s." % BASE)
+    for _ in range(3):
+        try:
+            username = input("Username: ").strip()
+        except EOFError:
+            raise Error("No username given.")
+        if not username:
+            continue
+        password = getpass.getpass("Password: ")
+        opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+        try:
+            request("POST", BASE + "/api/login", {"username": username, "password": password}, opener=opener)
+            _, data = request("GET", BASE + "/api/me/key", opener=opener)
+        except AuthError:
+            say("Wrong username or password.")
+            continue
+        except Error as e:
+            if "said 400" in str(e) or "said 403" in str(e):
+                say("Wrong username or password.")
+                continue
+            raise
+        finally:
+            password = None
+        key = (data or {}).get("key") or ""
+        if not key:
+            raise Error("VPXMedia didn't return an API key.")
+        _, me = request("GET", API + "/me", key=key)
+        save_key(key)
+        log("logged in as %s, key saved" % me.get("user", username))
+        say("Logged in as %s. The key is saved; you won't need to log in again." % me.get("user", username))
+        return key
+    raise Error("Login failed.")
+
+
+# --- Tables -----------------------------------------------------------------
+
+def prefdir():
+    try:
+        return subprocess.run([PREFDIR], capture_output=True, text=True, timeout=10).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def table_folders_setting():
+    """[Frontend] TableFolders from VPinballX.ini, "" when not set."""
+    section = ""
+    path = os.path.join(prefdir(), "VPinballX.ini")
+    try:
+        with open(path, errors="replace") as f:
+            for line in f:
+                line = line.strip()
+                if line.startswith("[") and line.endswith("]"):
+                    section = line[1:-1].strip().lower()
+                elif section == "frontend" and "=" in line and line[0] not in ";#":
+                    k, v = line.split("=", 1)
+                    if k.strip().lower() == "tablefolders":
+                        return v.strip()
+    except OSError:
+        pass
+    return ""
+
+
+def table_roots(setting=None):
+    """The folders VPX's frontend searches: TableFolders split on ";",
+    each once, the ones that exist. Not set: ~/tables."""
+    value = table_folders_setting() if setting is None else setting
+    out, seen = [], set()
+    for folder in [f.strip() for f in value.split(";") if f.strip()] or [DEFAULT_TABLES]:
+        folder = os.path.expanduser(folder)
+        real = os.path.realpath(folder)
+        if real in seen:
+            continue
+        seen.add(real)
+        if os.path.isdir(folder):
+            out.append(real)
+        else:
+            say("Table folder %s not found, skipped." % folder)
+    return out
+
+
+def find_table_folders(roots):
+    """Every folder that is a table: holds a .vpx at its top level, or is
+    a folder pack (manifest.json). Searched all the way down like VPX's
+    frontend (TableCatalog::ScanFolder), skipping hidden folders and
+    asset folders.
+    Returns (table folders, loose tables): a .vpx right in a tables
+    folder has no folder of its own to put medias/ in, and is skipped."""
+    tables, loose, visited = [], [], set()
+    for root in roots:
+        pending = [root]
+        while pending:
+            folder = pending.pop()
+            real = os.path.realpath(folder)
+            if real in visited:
+                continue
+            visited.add(real)
+            try:
+                entries = list(os.scandir(folder))
+            except OSError:
+                continue
+            has_vpx = False
+            for entry in entries:
+                try:
+                    if entry.is_dir():
+                        low = entry.name.lower()
+                        if entry.name.startswith(".") or low in ASSET_FOLDERS:
+                            continue
+                        if os.path.isfile(os.path.join(entry.path, "manifest.json")):
+                            tables.append(os.path.realpath(entry.path))
+                        else:
+                            pending.append(entry.path)
+                    elif entry.is_file() and entry.name.lower().endswith(".vpx"):
+                        has_vpx = True
+                except OSError:
+                    continue
+            if has_vpx:
+                if folder == root:
+                    loose.append(folder)
+                else:
+                    tables.append(real)
+    return sorted(set(tables), key=str.lower), loose
+
+
+def assign_labels(parents, labels):
+    """A label for every folder tables sit in: the one it had before, or
+    its own name made unique (tables, tables-2). No slashes, never
+    starting with a dot. labels ({label: path}) is updated in place.
+    Returns {path: label}."""
+    by_path = {path: label for label, path in labels.items()}
+    out = {}
+    for path in parents:
+        if path in by_path:
+            out[path] = by_path[path]
+            continue
+        base = os.path.basename(path.rstrip("/")) or "tables"
+        base = base.replace("/", "-").replace("\\", "-").lstrip(".") or "tables"
+        label, n = base, 2
+        while label in labels:
+            label = "%s-%d" % (base, n)
+            n += 1
+        labels[label] = path
+        out[path] = label
+    return out
+
+
+def media_tag(name):
+    """"(Wheel) Foo.png" -> "Wheel": the text between the first ( and ),
+    as VPX reads it. None for an untagged file."""
+    if not name.startswith("(") or ")" not in name:
+        return None
+    return name[1:name.index(")")].strip()
+
+
+class HashCache:
+    def __init__(self):
+        self.data = read_json(CACHE_FILE, {})
+        self.used = {}
+
+    def sha1(self, path):
+        st = os.stat(path)
+        entry = self.data.get(path)
+        if isinstance(entry, list) and len(entry) == 3 and entry[0] == st.st_size and entry[1] == st.st_mtime_ns:
+            self.used[path] = entry
+            return entry[2]
+        h = hashlib.sha1()
+        with open(path, "rb") as f:
+            for chunk in iter(lambda: f.read(1 << 20), b""):
+                h.update(chunk)
+        entry = [st.st_size, st.st_mtime_ns, h.hexdigest()]
+        self.used[path] = entry
+        return entry[2]
+
+    def save(self):
+        # Only what this scan saw, so moved and deleted files drop out.
+        try:
+            write_json(CACHE_FILE, self.used)
+        except OSError:
+            pass
+
+
+def vpinfe_info(folder, vpx_names):
+    """The scan's "info" from VPinFE's .info file: its alt_vpsid, and per
+    table file the VPS file id, version, ROM and authors. Never the user
+    block, the hashes or the media list. VPinFE names it after the
+    folder; VPX's own .info (after the .vpx) has no VPS ids."""
+    name = os.path.basename(folder)
+    candidates = [name + ".info"] + [os.path.splitext(v)[0] + ".info" for v in vpx_names]
+    try:
+        candidates += sorted(e for e in os.listdir(folder) if e.lower().endswith(".info"))
+    except OSError:
+        pass
+    seen = set()
+    for c in candidates:
+        if c in seen:
+            continue
+        seen.add(c)
+        data = read_json(os.path.join(folder, c), {})
+        vp = data.get("vpinfe")
+        if not isinstance(vp, dict):
+            continue
+        info = {}
+        if isinstance(vp.get("alt_vpsid"), str) and vp["alt_vpsid"].strip():
+            info["alt_vpsid"] = vp["alt_vpsid"].strip()
+        files = []
+        manifest = vp.get("manifest") if isinstance(vp.get("manifest"), dict) else {}
+        for t in manifest.get("tables") or []:
+            if not isinstance(t, dict):
+                continue
+            entry = {}
+            for src, dst in (("file", "file"), ("id", "vps_file_id"), ("version", "version"), ("rom", "rom")):
+                if isinstance(t.get(src), str) and t[src].strip():
+                    entry[dst] = t[src].strip()
+            authors = [a for a in t.get("authors") or [] if isinstance(a, str) and a.strip()]
+            if authors:
+                entry["authors"] = authors
+            if entry:
+                files.append(entry)
+        if files:
+            info["tables"] = files
+        return info
+    return {}
+
+
+def scan_table(folder, label, types, cache, remembered):
+    name = os.path.basename(folder)
+    entry = {"folder": name, "root": label}
+    try:
+        top = sorted(os.listdir(folder))
+    except OSError:
+        top = []
+    vpx = [f for f in top if f.lower().endswith(".vpx") and os.path.isfile(os.path.join(folder, f))]
+    b2s = [f for f in top if f.lower().endswith(".directb2s") and os.path.isfile(os.path.join(folder, f))]
+    if vpx:
+        entry["vpx"] = vpx
+    if b2s:
+        entry["b2s"] = b2s
+    try:
+        roms = sorted(f[:-4] for f in os.listdir(os.path.join(folder, "pinmame", "roms"))
+                      if f.lower().endswith(".zip"))
+    except OSError:
+        roms = []
+    if roms:
+        entry["roms"] = roms
+    info = vpinfe_info(folder, vpx)
+    if info:
+        entry["info"] = info
+    vps_id = remembered.get("%s/%s" % (label, name))
+    if vps_id:
+        entry["vps_id"] = vps_id
+    media = []
+    medias = os.path.join(folder, "medias")
+    try:
+        files = sorted(os.listdir(medias))
+    except OSError:
+        files = []
+    for f in files:
+        tag = media_tag(f)
+        if tag is None or tag.lower() not in types:
+            continue
+        path = os.path.join(medias, f)
+        if not os.path.isfile(path):
+            continue
+        try:
+            media.append({"file": f, "size": os.path.getsize(path), "sha1": cache.sha1(path)})
+        except OSError:
+            continue
+        if len(media) >= MAX_MEDIA:
+            say("%s: more than %d media files, the rest aren't sent." % (name, MAX_MEDIA))
+            break
+    entry["media"] = media
+    return entry
+
+
+def build_scan(state, types, roots=None):
+    """The scan document and {label: path} for the folders it names."""
+    roots = table_roots() if roots is None else roots
+    folders, loose = find_table_folders(roots)
+    for folder in loose:
+        say("Tables right in %s (not in a folder of their own) are skipped." % folder)
+    if not folders:
+        raise Error("No tables found in %s." % ", ".join(roots or [DEFAULT_TABLES]))
+    parents = sorted({os.path.dirname(f) for f in folders}, key=str.lower)
+    if len(parents) > MAX_ROOTS:
+        say("Tables are in %d different folders; only the first %d are sent." % (len(parents), MAX_ROOTS))
+        parents = parents[:MAX_ROOTS]
+    labels = assign_labels(parents, state["labels"])
+    types = {t.lower() for t in types}
+    cache = HashCache()
+    tables = []
+    for folder in folders:
+        parent = os.path.dirname(folder)
+        name = os.path.basename(folder)
+        if parent not in labels or name.startswith("."):
+            continue
+        if len(tables) >= MAX_TABLES:
+            say("More than %d tables; the rest aren't sent." % MAX_TABLES)
+            break
+        tables.append(scan_table(folder, labels[parent], types, cache, state["matches"]))
+    cache.save()
+    used = {labels[p]: p for p in parents}
+    scan = {
+        "format": 1,
+        "client": {"name": "vpinos-vpxmedia", "version": version(), "id": state["client_id"]},
+        "root": ", ".join(sorted(used)),
+        "roots": [{"label": label} for label in sorted(used)],
+        "tables": tables,
+    }
+    return scan, used
+
+
+# --- Send -------------------------------------------------------------------
+
+def cmd_send(dry_run=False):
+    state = load_state()
+    client = Client()
+    if dry_run:
+        types = ["Wheel", "Logo", "GameInfo", "GameHelp", "Audio", "AudioLaunch", "Topper",
+                 "RealDMD", "RealColorDMD", "Loading", "Other"]
+        if read_key():
+            _, me = client.call("GET", "/me")
+            types = me.get("standard_types") or types
+        scan, _ = build_scan(state, types)
+        say(json.dumps(scan, indent=1))
+        return 0
+    _, me = client.call("GET", "/me")
+    if 1 not in (me.get("formats") or [1]):
+        raise Error("This VPXMedia server no longer reads this cabinet's scans. Update VPinOS.")
+    say("Scanning the tables...")
+    scan, roots = build_scan(state, me.get("standard_types") or [])
+    n_media = sum(len(t["media"]) for t in scan["tables"])
+    say("%d tables, %d media files. Sending..." % (len(scan["tables"]), n_media))
+    _, reply = client.call("POST", "/scans", scan)
+    scan_id = reply.get("scan_id") or ""
+    if not scan_id:
+        raise Error("VPXMedia didn't return a scan id.")
+    state["scans"][scan_id] = {"roots": roots, "created": int(time.time()),
+                               "review_url": reply.get("review_url") or ""}
+    for old in sorted(state["scans"], key=lambda s: state["scans"][s].get("created", 0))[:-SENT_SCANS_KEPT]:
+        del state["scans"][old]
+    save_state(state)
+    log("sent scan %s: %d tables, %d media" % (scan_id, len(scan["tables"]), n_media))
+    s = reply.get("summary") or {}
+    say()
+    say("Sent. %s tables: %s matched, %s to check, %s not matched." % (
+        s.get("tables", len(scan["tables"])), s.get("matched", "?"), s.get("need_check", "?"),
+        s.get("unmatched", "?")))
+    if s.get("missing_types") is not None:
+        say("Media types the cabinet is missing: %s." % s["missing_types"])
+    if s.get("new_tables") or s.get("new_files"):
+        say("Since the last scan: %s new tables, %s new library files." % (
+            s.get("new_tables", 0), s.get("new_files", 0)))
+    say()
+    say("Now open this link on a phone or PC, logged in to the same account:")
+    say()
+    say("    " + (reply.get("review_url") or "%s (your scans)" % BASE))
+    say()
+    say("Check the matches, pick the media, and click \"Send to cabinet\".")
+    say("Then come back here and choose Download media.")
+    return 0
+
+
+# --- Download ---------------------------------------------------------------
+
+def bad_name(name):
+    return (not isinstance(name, str) or not name or "/" in name or "\\" in name or "\0" in name
+            or name in (".", "..") or name.startswith("."))
+
+
+def check_url(url):
+    if not isinstance(url, str):
+        return False
+    u, b = urllib.parse.urlsplit(url), urllib.parse.urlsplit(BASE)
+    return u.scheme == b.scheme and u.netloc == b.netloc and u.path.startswith("/media/")
+
+
+def validate(plan, roots):
+    """Every item checked before anything is written (spec 7.2). Returns
+    (good items, [(item, why)] refused)."""
+    good, refused = [], []
+    seen = set()
+    for item in plan.get("items") or []:
+        if not isinstance(item, dict) or not isinstance(item.get("n"), int):
+            refused.append(({"n": None}, "not a plan item"))
+            continue
+        replaces = item.get("replaces") or []
+        if item["n"] in seen:
+            why = "item number used twice"
+        elif item.get("root") not in roots:
+            why = "unknown tables folder %r" % item.get("root")
+        elif bad_name(item.get("table")):
+            why = "bad table name %r" % item.get("table")
+        elif bad_name(item.get("name")):
+            why = "bad file name %r" % item.get("name")
+        elif not isinstance(replaces, list) or any(bad_name(r) for r in replaces):
+            why = "bad file name in replaces"
+        elif not check_url(item.get("url")):
+            why = "download not from %s" % BASE
+        elif not isinstance(item.get("size"), int) or item["size"] < 0:
+            why = "no size"
+        elif not isinstance(item.get("sha1"), str) or len(item["sha1"]) != 40:
+            why = "no SHA-1"
+        elif not os.path.isdir(os.path.join(roots[item["root"]], item["table"])):
+            why = "table folder not found"
+        else:
+            why = None
+        seen.add(item["n"])
+        if why:
+            refused.append((item, why))
+        else:
+            good.append(item)
+    return good, refused
+
+
+def journal_path(scan_id):
+    return os.path.join(JOURNALS, scan_id + ".json")
+
+
+def save_journal(j):
+    write_json(journal_path(j["scan_id"]), j)
+
+
+def journals():
+    out = []
+    try:
+        names = os.listdir(JOURNALS)
+    except OSError:
+        return out
+    for f in names:
+        if f.endswith(".json"):
+            j = read_json(os.path.join(JOURNALS, f), {})
+            if j.get("scan_id"):
+                out.append(j)
+    return sorted(out, key=lambda j: j.get("started", 0))
+
+
+def medias_of(roots, item):
+    return os.path.join(roots[item["root"]], item["table"], "medias")
+
+
+def backup_dir(roots, scan_id, item):
+    return os.path.join(roots[item["root"]], BACKUP, scan_id, item["table"], "medias")
+
+
+def show_plan(items, refused, skipped):
+    by_table = {}
+    for item in items:
+        by_table.setdefault((item["root"], item["table"]), []).append(item)
+    total = 0
+    for (root, table), its in sorted(by_table.items(), key=lambda kv: (kv[0][1].lower(), kv[0][0])):
+        say("%s" % table)
+        for item in sorted(its, key=lambda i: i["n"]):
+            total += item["size"]
+            say("  %-8s %s  (%s)" % (item.get("action") or "add", item["name"], human(item["size"])))
+            for r in item.get("replaces") or []:
+                say("           replaces %s" % r)
+    if skipped:
+        say()
+        say("Not in this download (%d):" % len(skipped))
+        for s in skipped:
+            say("  %s %s: %s" % (s.get("folder", ""), s.get("type", ""), s.get("reason", "")))
+    if refused:
+        say()
+        say("Refused, unsafe or not for this cabinet (%d):" % len(refused))
+        for item, why in refused:
+            say("  #%s %s %s: %s" % (item.get("n"), item.get("table", ""), item.get("name", ""), why))
+    say()
+    say("%d files, %s." % (len(items), human(total)))
+
+
+def move(src, dst):
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    if os.path.lexists(dst):
+        base, ext = os.path.splitext(dst)
+        n = 2
+        while os.path.lexists("%s.%d%s" % (base, n, ext)):
+            n += 1
+        dst = "%s.%d%s" % (base, n, ext)
+    shutil.move(src, dst)
+    return dst
+
+
+def fetch(item, dest):
+    """Downloads one file to dest, checking size and SHA-1 on the way.
+    The key is never sent: library files are public."""
+    h = hashlib.sha1()
+    got = 0
+    delay = 2
+    for attempt in range(1, 4):
+        h, got = hashlib.sha1(), 0
+        req = urllib.request.Request(item["url"], headers={"User-Agent": USER_AGENT})
+        try:
+            with urllib.request.urlopen(req, timeout=TIMEOUT) as resp, open(dest, "wb") as out:
+                if not check_url(resp.geturl()):
+                    raise Error("redirected away from %s" % BASE)
+                for chunk in iter(lambda: resp.read(1 << 16), b""):
+                    got += len(chunk)
+                    if got > item["size"]:
+                        raise Error("download check failed: bigger than %d bytes" % item["size"])
+                    h.update(chunk)
+                    out.write(chunk)
+            break
+        except urllib.error.HTTPError as e:
+            if e.code < 500 or attempt == 3:
+                raise Error("download failed: HTTP %d" % e.code)
+        except (urllib.error.URLError, OSError) as e:
+            if attempt == 3:
+                raise Error("download failed: %s" % getattr(e, "reason", e))
+        time.sleep(delay)
+        delay *= 2
+    if got != item["size"]:
+        raise Error("download check failed: %d bytes, expected %d" % (got, item["size"]))
+    if h.hexdigest().lower() != item["sha1"].lower():
+        raise Error("download check failed: SHA-1 doesn't match")
+
+
+def apply_item(j, item, roots):
+    """Spec 7.1: download to a .part file in medias/, check it, move what
+    it replaces to the backup folder, rename. Each step is recorded in
+    the journal before the next."""
+    rec = j["items"].setdefault(str(item["n"]), {"moved": []})
+    medias = medias_of(roots, item)
+    os.makedirs(medias, exist_ok=True)
+    part = os.path.join(medias, ".vpxmedia-%s.part" % secrets.token_hex(6))
+    try:
+        fetch(item, part)
+        backup = backup_dir(roots, j["scan_id"], item)
+        names = list(item.get("replaces") or [])
+        if item["name"] not in names:
+            names.append(item["name"])
+        for name in names:
+            src = os.path.join(medias, name)
+            if os.path.lexists(src):
+                dst = move(src, os.path.join(backup, name))
+                rec["moved"].append([src, dst])
+                save_journal(j)
+        final = os.path.join(medias, item["name"])
+        os.replace(part, final)
+        rec["written"] = final
+        rec["sha1"] = item["sha1"]
+        rec["result"] = "ok"
+        rec.pop("error", None)
+    except (Error, OSError) as e:
+        rec["result"] = "failed"
+        rec["error"] = str(e)
+    finally:
+        if os.path.lexists(part):
+            try:
+                os.remove(part)
+            except OSError:
+                pass
+    save_journal(j)
+    return rec
+
+
+def send_report(client, j):
+    items = []
+    for item in j["plan"].get("items") or []:
+        n = item.get("n") if isinstance(item, dict) else None
+        if not isinstance(n, int):
+            continue
+        rec = j["items"].get(str(n), {})
+        entry = {"n": n, "result": rec.get("result") or "skipped"}
+        if rec.get("error"):
+            entry["error"] = rec["error"][:200]
+        items.append(entry)
+    status, reply = client.call("POST", "/scans/%s/report" % j["scan_id"], {"items": items})
+    j["reported"] = True
+    j["counts"] = reply.get("counts") or {}
+    save_journal(j)
+    log("reported scan %s (HTTP %d): %s" % (j["scan_id"], status, json.dumps(j["counts"])))
+    return j["counts"]
+
+
+def remember_matches(client, j):
+    """Spec 7.4: sure matches (exact, high, or confirmed by the person)
+    are sent as vps_id next time."""
+    try:
+        _, scan = client.call("GET", "/scans/%s" % j["scan_id"])
+    except Error:
+        return
+    state = load_state()
+    for t in scan.get("tables") or []:
+        m = t.get("match") or {}
+        if m.get("vps_id") and (m.get("confidence") in ("exact", "high") or m.get("how") == "person"):
+            # "folder" is the table as the scan identifies it
+            # (label/folder); "root" and "name" are its parts.
+            if t.get("root") and t.get("name"):
+                key = "%s/%s" % (t["root"], t["name"])
+            else:
+                key = t.get("folder") or ""
+            if "/" in key:
+                state["matches"][key] = m["vps_id"]
+    save_state(state)
+
+
+def prune_backups():
+    """Keeps the backups of the last KEEP_BACKUPS downloads; older ones
+    (and their undo) go."""
+    done = [j for j in journals() if j.get("finished") and not j.get("undone")]
+    done.sort(key=lambda j: j["finished"])
+    for j in done[:-KEEP_BACKUPS]:
+        remove_backup(j)
+        try:
+            os.remove(journal_path(j["scan_id"]))
+        except OSError:
+            pass
+    for j in journals():
+        if j.get("undone"):
+            try:
+                os.remove(journal_path(j["scan_id"]))
+            except OSError:
+                pass
+
+
+def remove_backup(j):
+    for path in (j.get("roots") or {}).values():
+        shutil.rmtree(os.path.join(path, BACKUP, j["scan_id"]), ignore_errors=True)
+        try:
+            os.rmdir(os.path.join(path, BACKUP))
+        except OSError:
+            pass
+
+
+def finish_pending_reports(client):
+    for j in journals():
+        if j.get("finished") and not j.get("reported"):
+            say("Sending the report of an earlier download (%s)..." % j["scan_id"])
+            send_report(client, j)
+
+
+def pick_scan(client, state):
+    """The newest scan sent to this cabinet, else why there's none."""
+    _, data = client.call("GET", "/scans")
+    scans = data.get("scans") or []
+    for s in scans:
+        if s.get("status") == "selected" and s.get("id") in state["scans"]:
+            return s["id"]
+    for s in scans:
+        if s.get("status") == "selected":
+            raise Error("The scan sent to the cabinet (%s) wasn't made on this cabinet. "
+                        "Choose Send table list here first." % s.get("id"))
+    if scans and scans[0].get("status") == "matched":
+        url = (state["scans"].get(scans[0].get("id")) or {}).get("review_url") or BASE
+        raise Error("Nothing has been sent to the cabinet yet. Open\n\n    %s\n\n"
+                    "pick the media and click \"Send to cabinet\", then try again." % url)
+    raise Error("Nothing to download. Choose Send table list first.")
+
+
+def ask(question):
+    if not sys.stdin.isatty():
+        return False
+    try:
+        return input(question + " [y/N] ").strip().lower() in ("y", "yes")
+    except EOFError:
+        return False
+
+
+def cmd_download(dry_run=False, yes=False, scan_id=None):
+    state = load_state()
+    client = Client()
+    if not dry_run:
+        finish_pending_reports(client)
+    # A download that was cut off half way is finished first.
+    unfinished = [j for j in journals() if not j.get("finished") and not j.get("undone")]
+    if scan_id is None and unfinished and not dry_run:
+        scan_id = unfinished[-1]["scan_id"]
+        say("Finishing the download that was cut off (%s)." % scan_id)
+    if scan_id is None:
+        scan_id = pick_scan(client, state)
+    j = read_json(journal_path(scan_id), {})
+    if j.get("finished"):
+        raise Error("Scan %s was already downloaded." % scan_id)
+    roots = j.get("roots") or (state["scans"].get(scan_id) or {}).get("roots")
+    if not roots:
+        raise Error("Scan %s wasn't made on this cabinet. Choose Send table list here first." % scan_id)
+    for label, path in roots.items():
+        if not os.path.isdir(path):
+            raise Error("The tables folder %s (%s) is missing. Stopping." % (path, label))
+    status, plan = client.call("GET", "/scans/%s/plan" % scan_id)
+    if status == 409:
+        if j.get("plan"):
+            plan = j["plan"]
+        else:
+            raise Error("No download list for scan %s: %s" % (scan_id, plan.get("error") or "not sent yet"))
+    items, refused = validate(plan, roots)
+    say()
+    show_plan(items, refused, plan.get("skipped") or [])
+    if not items:
+        say("Nothing to download.")
+        if not dry_run and not refused:
+            j = j or {"scan_id": scan_id, "items": {}, "started": int(time.time())}
+            j.update(plan=plan, roots=roots, finished=int(time.time()))
+            save_journal(j)
+            send_report(client, j)
+        return 0
+    if dry_run:
+        say("Dry run: nothing was changed.")
+        return 0
+    if not yes and not ask("Download and put these in the tables' medias folders?"):
+        say("Nothing was changed.")
+        return 1
+    if not j:
+        j = {"scan_id": scan_id, "items": {}, "started": int(time.time())}
+    j.update(plan=plan, roots=roots)
+    for item, why in refused:
+        if isinstance(item.get("n"), int):
+            j["items"][str(item["n"])] = {"result": "failed", "error": "refused: " + why, "moved": []}
+    save_journal(j)
+    log("downloading scan %s: %d items" % (scan_id, len(items)))
+    ok = failed = 0
+    for i, item in enumerate(sorted(items, key=lambda x: x["n"]), 1):
+        rec = j["items"].get(str(item["n"])) or {}
+        if rec.get("result") == "ok":
+            ok += 1
+            continue
+        say("[%d/%d] %s: %s" % (i, len(items), item["table"], item["name"]))
+        rec = apply_item(j, item, roots)
+        if rec["result"] == "ok":
+            ok += 1
+        else:
+            failed += 1
+            say("        failed: %s" % rec.get("error"))
+    j["finished"] = int(time.time())
+    save_journal(j)
+    counts = send_report(client, j)
+    remember_matches(client, j)
+    prune_backups()
+    say()
+    say("Done: %d downloaded, %d failed." % (ok, failed + len(refused)))
+    if counts:
+        say("VPXMedia counts: %s added, %s replaced, %s skipped, %s failed." % (
+            counts.get("added", 0), counts.get("replaced", 0), counts.get("skipped", 0), counts.get("failed", 0)))
+    say("Replaced files are in %s/<scan>/ in each tables folder; Undo last download puts them back." % BACKUP)
+    return 0 if not failed else 1
+
+
+# --- Undo -------------------------------------------------------------------
+
+def file_sha1(path):
+    h = hashlib.sha1()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def cmd_undo(scan_id=None):
+    candidates = [j for j in journals() if not j.get("undone") and j.get("items")]
+    if scan_id:
+        candidates = [j for j in candidates if j["scan_id"] == scan_id]
+    if not candidates:
+        raise Error("Nothing to undo." if not scan_id else "No download of scan %s to undo." % scan_id)
+    j = max(candidates, key=lambda j: j.get("finished") or j.get("started") or 0)
+    say("Undoing the download of scan %s..." % j["scan_id"])
+    removed = restored = kept = 0
+    for n in sorted(j["items"], key=lambda k: int(k), reverse=True):
+        rec = j["items"][n]
+        written = rec.get("written")
+        if written and os.path.lexists(written):
+            try:
+                same = file_sha1(written).lower() == (rec.get("sha1") or "").lower()
+            except OSError:
+                same = False
+            if same:
+                os.remove(written)
+                removed += 1
+            else:
+                # Someone's own file now: it stays, and so do the
+                # backups it replaced (two files of one type would leave
+                # VPX picking either).
+                say("  %s was changed since; left alone, its backup stays." % written)
+                kept += 1
+                continue
+        for src, dst in reversed(rec.get("moved") or []):
+            if not os.path.lexists(dst):
+                continue
+            if os.path.lexists(src):
+                say("  %s exists; its backup stays in %s." % (src, dst))
+                kept += 1
+                continue
+            shutil.move(dst, src)
+            restored += 1
+    j["undone"] = int(time.time())
+    save_journal(j)
+    if not kept:
+        remove_backup(j)
+    log("undid scan %s: %d removed, %d restored, %d kept" % (j["scan_id"], removed, restored, kept))
+    say("Done: %d downloaded files removed, %d files put back." % (removed, restored))
+    return 0
+
+
+# --- List, login, auto-missing ----------------------------------------------
+
+def cmd_list():
+    state = load_state()
+    client = Client()
+    _, data = client.call("GET", "/scans")
+    local = {j["scan_id"]: j for j in journals()}
+    scans = data.get("scans") or []
+    if not scans:
+        say("No scans.")
+    for s in scans:
+        j = local.get(s.get("id"), {})
+        here = ("undone" if j.get("undone") else "downloaded" if j.get("finished")
+                else "cut off" if j else "sent from here" if s.get("id") in state["scans"] else "")
+        say("%-12s %s  %-9s %5s tables  %s" % (
+            s.get("id"), time.strftime("%Y-%m-%d %H:%M", time.localtime(s.get("created") or 0)),
+            s.get("status"), s.get("tables_n"), here))
+    return 0
+
+
+def cmd_login():
+    login()
+    return 0
+
+
+def cmd_auto_missing(scan_id):
+    client = Client()
+    status, plan = client.call("POST", "/scans/%s/select" % scan_id, {"auto": "missing"})
+    if status == 409:
+        raise Error(plan.get("error") or "scan %s can't be changed" % scan_id)
+    say("Plan made: %d items, %d skipped." % (len(plan.get("items") or []), len(plan.get("skipped") or [])))
+    return 0
+
+
+# --- Main -------------------------------------------------------------------
+
+USAGE = """usage: vpinos-vpxmedia send [--dry-run]
+       vpinos-vpxmedia download [--dry-run] [--yes] [<scan>]
+       vpinos-vpxmedia undo [<scan>]
+       vpinos-vpxmedia login | list
+       vpinos-vpxmedia auto-missing <scan>"""
+
+
+def main(argv):
+    if os.geteuid() == 0:
+        print("vpinos-vpxmedia: run it as the cabinet's user, not root", file=sys.stderr)
+        return 2
+    flags = {a for a in argv[1:] if a.startswith("--")}
+    args = [a for a in argv[1:] if not a.startswith("--")]
+    cmd = argv[0] if argv else ""
+    try:
+        if cmd == "send" and not args and flags <= {"--dry-run"}:
+            return cmd_send("--dry-run" in flags)
+        if cmd == "download" and len(args) <= 1 and flags <= {"--dry-run", "--yes"}:
+            return cmd_download("--dry-run" in flags, "--yes" in flags, args[0] if args else None)
+        if cmd == "undo" and len(args) <= 1 and not flags:
+            return cmd_undo(args[0] if args else None)
+        if cmd == "login" and not args and not flags:
+            return cmd_login()
+        if cmd == "list" and not args and not flags:
+            return cmd_list()
+        if cmd == "auto-missing" and len(args) == 1 and not flags:
+            return cmd_auto_missing(args[0])
+    except KeyboardInterrupt:
+        say()
+        say("Stopped.")
+        return 130
+    except Error as e:
+        log("%s: %s" % (cmd, e))
+        say()
+        say(str(e))
+        return 1
+    print(USAGE, file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

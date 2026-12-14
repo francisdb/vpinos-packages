@@ -316,6 +316,7 @@ setup_vpx_submenu() {
         echo "2) VPX Addon Plugins"
         echo "3) VR"
         echo "4) Capture Media"
+        echo "5) VPXMedia"
         echo "q) Back"
         echo "=============================="
         choose
@@ -324,6 +325,7 @@ setup_vpx_submenu() {
             2) vpx_plugins_submenu ;;
             3) vr_submenu ;;
             4) capture_media_submenu ;;
+            5) vpxmedia_submenu ;;
             q|Q) return ;;
             *) invalid ;;
         esac
@@ -358,6 +360,40 @@ capture_media_submenu() {
                 case "$confirm" in
                     y|Y) clear; action_capture_media all ;;
                     *) log "selected setup/vpx/capture-media all, cancelled" ;;
+                esac
+                ;;
+            q|Q) return ;;
+            *) invalid ;;
+        esac
+    done
+}
+
+# Setup/Configuration > VPX > VPXMedia, the same as the Textual menu's.
+vpxmedia_submenu() {
+    while true; do
+        clear
+        print_logo
+        echo "           VPXMedia"
+        echo "=============================="
+        echo "Send your table list, pick media for each table on"
+        echo "media.vpinplay.com, click \"Send to cabinet\", then"
+        echo "download it here."
+        echo
+        echo "1) Send table list"
+        echo "2) Download media"
+        echo "3) Undo last download"
+        echo "q) Back"
+        echo "=============================="
+        choose
+        case "$choice" in
+            1) clear; action_vpxmedia send ;;
+            2) clear; action_vpxmedia download ;;
+            3)
+                printf "Undo the last VPXMedia download? Its files are removed and the replaced ones put back. [y/N]: "
+                read -r confirm
+                case "$confirm" in
+                    y|Y) clear; action_vpxmedia undo ;;
+                    *) log "selected setup/vpx/vpxmedia undo, cancelled" ;;
                 esac
                 ;;
             q|Q) return ;;

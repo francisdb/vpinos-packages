@@ -714,7 +714,7 @@ class SetupScreen(MenuScreen):
             Item("1", "VPinOS", self.open(SetupVpinosScreen),
                  help="Screens, console rotation, GPU driver, network, what starts at boot."),
             Item("2", "VPX", self.open(SetupVpxScreen),
-                 help="Visual Pinball: VPXConfig, the optional addon plugins, VR, Capture Media."),
+                 help="Visual Pinball: VPXConfig, the optional addon plugins, VR, Capture Media, VPXMedia."),
             Item("3", "VPinFE", self.open(SetupVpinfeScreen),
                  help="VPinFE's button and controller mapping."),
             Item("4", "Beta Channel", self.open(SetupBetaScreen),
@@ -767,6 +767,8 @@ class SetupVpxScreen(MenuScreen):
             Item("3", "VR", self.open(VrScreen), help="Play in a VR headset over WiVRn."),
             Item("4", "Capture Media", self.open(CaptureMediaScreen),
                  help="Record each table's attract mode as frontend videos and stills."),
+            Item("5", "VPXMedia", self.open(VpxMediaScreen),
+                 help="Wheels, logos, game info and more from the VPXMedia library (media.vpinplay.com)."),
             SEPARATOR,
             self.back_item(),
         ]
@@ -802,6 +804,41 @@ class CaptureMediaScreen(MenuScreen):
                 log("selected setup/vpx/capture-media all, cancelled")
         self.app.push_screen(
             ConfirmScreen("Capture every table's media again? The current files are moved to medias.replaced/."),
+            answered)
+
+
+class VpxMediaScreen(MenuScreen):
+    """Setup/Configuration > VPX > VPXMedia (vpinos-vpxmedia,
+    notes/vpxmedia-plan.md): both steps are manual. Send table list
+    uploads the scan and shows the review link; the person picks media on
+    the website; Download media fetches what they sent to the cabinet.
+    All three run in the terminal (action vpxmedia), which asks for the
+    account's login when there's no key yet."""
+
+    title_text = "VPXMedia"
+    info_text = ("Send your table list, pick media for each table on media.vpinplay.com "
+                 "(on a phone or PC), click \"Send to cabinet\", then download it here.")
+
+    def items(self) -> list[Optional[Item]]:
+        return [
+            Item("1", "Send table list", self.terminal("vpxmedia", "send"),
+                 help="Scan the tables and send the list; shows the link to pick media with."),
+            Item("2", "Download media", self.terminal("vpxmedia", "download"),
+                 help="Download what you sent to the cabinet on the website. Shows it first and asks."),
+            Item("3", "Undo last download", self.undo,
+                 help="Remove the last download's files and put back the ones it replaced."),
+            SEPARATOR,
+            Item("q", "Back", self.action_back, help="Back to VPX."),
+        ]
+
+    def undo(self) -> None:
+        def answered(yes: Optional[bool]) -> None:
+            if yes:
+                self.app.run_action_in_terminal(("vpxmedia", "undo"))
+            else:
+                log("selected setup/vpx/vpxmedia undo, cancelled")
+        self.app.push_screen(
+            ConfirmScreen("Undo the last VPXMedia download? Its files are removed and the replaced ones put back."),
             answered)
 
 

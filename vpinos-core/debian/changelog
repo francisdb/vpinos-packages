@@ -1,3 +1,26 @@
+vpinos-core (1.1.46) trixie; urgency=medium
+
+  * VPXMedia: Setup/Configuration > VPX > VPXMedia gets wheels, logos,
+    game info and help, audio, toppers, real DMD art and loading images
+    from the VPXMedia library (media.vpinplay.com). Send table list
+    sends the names of your tables and their media (never paths or file
+    contents) and shows a link; on a phone or PC you check the matches,
+    pick the media and click "Send to cabinet". Download media then shows
+    what it will add and replace, asks, downloads and checks every file.
+    Nothing happens on its own.
+  * VPXMedia asks for your media.vpinplay.com login the first time and
+    keeps only the account's key, so you log in again only if the key
+    stops working.
+  * Files a download replaces are moved to .vpxmedia-backup/ in the
+    tables folder, never deleted; the last 3 downloads are kept, and
+    Undo last download puts them back. A download that gets cut off is
+    finished the next time.
+  * Tables are found the way Visual Pinball's frontend finds them: every
+    folder in VPinballX.ini's [Frontend] TableFolders, or ~/tables when
+    it isn't set.
+
+ -- Superhac <superhac007@gmail.com>  Mon, 14 Dec 2026 09:49:02 -0600
+
 vpinos-core (1.1.45) trixie; urgency=medium
 
   * Custom menu entries: add your own programs to the menu, one file each
