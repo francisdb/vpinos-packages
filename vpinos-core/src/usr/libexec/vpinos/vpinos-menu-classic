@@ -118,6 +118,43 @@ after_set() {
     fi
 }
 
+# custom_rows <first> <vpinos-custom-menu args...>: prints the custom
+# entries (see vpinos-custom-menu) as numbered rows starting at <first>,
+# and leaves their ids, in that order, in $custom_ids. Ids never contain
+# spaces (vpinos-custom-menu only lists valid ones), so a plain word list
+# is enough.
+custom_rows() {
+    custom_ids=""
+    cn=$1
+    shift
+    rows=$(/usr/libexec/vpinos/vpinos-custom-menu "$@" 2>/dev/null)
+    [ -n "$rows" ] || return 0
+    tab=$(printf '\t')
+    while IFS="$tab" read -r cid cname _; do
+        echo "$cn) $cname"
+        custom_ids="$custom_ids $cid"
+        cn=$((cn + 1))
+    done <<EOF
+$rows
+EOF
+}
+
+# custom_id_at <choice> <first>: the id of the custom entry custom_rows
+# numbered <choice>, or fails if that isn't one of them.
+custom_id_at() {
+    case "$1" in
+        "" | *[!0-9]*) return 1 ;;
+    esac
+    ci=${1#"${1%%[!0]*}"}
+    [ -n "$ci" ] || return 1
+    ci=$((ci - $2 + 1))
+    [ "$ci" -ge 1 ] || return 1
+    # shellcheck disable=SC2086
+    set -- $custom_ids
+    [ "$ci" -le $# ] || return 1
+    eval "echo \"\${$ci}\""
+}
+
 # To add a program here, see the `manage-boot-programs` skill in
 # notes/skills/ -- it walks through this list, the Textual menu's, the
 # action, the matching case arm in /etc/profile.d/vpinos-menu.sh, the
@@ -125,16 +162,16 @@ after_set() {
 boot_mode_submenu() {
     while true; do
         clear
-        cur=$(cat /etc/vpinos/boot-mode 2>/dev/null)
-        [ -z "$cur" ] && cur=menu
         print_logo
         echo "      Boot on startup"
         echo "=============================="
-        echo "Currently: $cur"
+        echo "Currently: $(boot_mode_label)"
         echo
         echo "1) VPinOS menu (default)"
         echo "2) VPinFE"
         echo "3) VPX Mini-Frontend"
+        # Then the custom entries with BOOT="yes".
+        custom_rows 4 boot-list
         echo "q) Cancel, no change"
         echo "=============================="
         choose
@@ -143,7 +180,12 @@ boot_mode_submenu() {
             2) action_set_boot_mode vpinfe; after_set $?; return ;;
             3) action_set_boot_mode vpx-frontend; after_set $?; return ;;
             q|Q) return ;;
-            *) invalid ;;
+            *)
+                if cid=$(custom_id_at "$choice" 4); then
+                    action_set_boot_mode "custom:$cid"; after_set $?; return
+                fi
+                invalid
+                ;;
         esac
     done
 }
@@ -247,9 +289,7 @@ setup_vpinos_submenu() {
         echo "3) VPinOS Configuration"
         echo "4) Network Settings"
         if settings_kept; then
-            bcur=$(cat /etc/vpinos/boot-mode 2>/dev/null)
-            [ -z "$bcur" ] && bcur=menu
-            echo "5) Boot on startup: $bcur"
+            echo "5) Boot on startup: $(boot_mode_label)"
         fi
         echo "q) Back"
         echo "=============================="
@@ -497,6 +537,7 @@ frontends_submenu() {
         echo "=============================="
         echo "1) VPinFE"
         echo "2) VPX Mini-Frontend"
+        custom_rows 3 list frontends
         echo "q) Back"
         echo "=============================="
         choose
@@ -504,7 +545,13 @@ frontends_submenu() {
             1) action_vpinfe ;;
             2) action_vpx_frontend ;;
             q|Q) return ;;
-            *) invalid ;;
+            *)
+                if cid=$(custom_id_at "$choice" 3); then
+                    action_custom "$cid"
+                else
+                    invalid
+                fi
+                ;;
         esac
     done
 }
@@ -580,6 +627,7 @@ tools_submenu() {
         echo "1) System"
         echo "2) VPX"
         echo "3) DOF"
+        custom_rows 4 list tools
         echo "q) Back"
         echo "=============================="
         choose
@@ -588,9 +636,46 @@ tools_submenu() {
             2) tools_vpx_submenu ;;
             3) tools_dof_submenu ;;
             q|Q) return ;;
-            *) invalid ;;
+            *)
+                if cid=$(custom_id_at "$choice" 4); then
+                    action_custom "$cid"
+                else
+                    invalid
+                fi
+                ;;
         esac
     done
+}
+
+# Main menu item 6, only when there are custom entries with no SECTION
+# (or SECTION="custom"): the cabinet owner's own programs, from
+# ~/.config/vpinos/menu.d/ (see vpinos-custom-menu).
+custom_submenu() {
+    while true; do
+        clear
+        print_logo
+        echo "            Custom"
+        echo "=============================="
+        custom_rows 1 list custom
+        [ -n "$custom_ids" ] || echo "No custom entries."
+        echo "q) Back"
+        echo "=============================="
+        choose
+        case "$choice" in
+            q|Q) return ;;
+            *)
+                if cid=$(custom_id_at "$choice" 1); then
+                    action_custom "$cid"
+                else
+                    invalid
+                fi
+                ;;
+        esac
+    done
+}
+
+has_custom() {
+    [ -n "$(/usr/libexec/vpinos/vpinos-custom-menu list custom 2>/dev/null)" ]
 }
 
 tools_system_submenu() {
@@ -806,6 +891,9 @@ while true; do
     else
         echo "5) Install VPinOS"
     fi
+    if has_custom; then
+        echo "6) Custom"
+    fi
     echo "q) Quit to shell"
     echo "s) Shutdown"
     echo "r) Reboot"
@@ -828,6 +916,7 @@ while true; do
                 action_install
             fi
             ;;
+        6) if has_custom; then custom_submenu; else invalid; fi ;;
         q|Q) break ;;
         s|S)
             if confirm "Shut down now?"; then

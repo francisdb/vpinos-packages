@@ -1,3 +1,20 @@
+vpinos-core (1.1.45) trixie; urgency=medium
+
+  * Custom menu entries: add your own programs to the menu, one file each
+    in ~/.config/vpinos/menu.d/ (NAME, HELP, COMMAND, and optionally
+    SECTION, LAUNCH and BOOT). They show on a new main menu item 6
+    Custom, or after the built-in items on Frontends or Tools. LAUNCH
+    runs a graphical program through vpinos-launch (vpinball, kiosk,
+    windowed, x11). BOOT="yes" offers the entry in Boot on startup.
+    Updates never touch the folder. vpinos-custom-menu check lists
+    every entry and why one is skipped.
+  * Menu screens with more than 9 items: items past 9 have no shortcut
+    key and are reached with the arrows (Textual menu).
+  * Boot on startup now says so when it can't save the setting, instead
+    of reporting a change that didn't happen.
+
+ -- Superhac <superhac007@gmail.com>  Mon, 14 Dec 2026 06:21:39 -0600
+
 vpinos-core (1.1.44) trixie; urgency=medium
 
   * Hyprland's commit-timing is now off (render:commit_timing_enabled =

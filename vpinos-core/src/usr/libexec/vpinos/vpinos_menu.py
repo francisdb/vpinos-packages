@@ -258,6 +258,40 @@ def vpx_plugin_state(plugin_id: str) -> str:
     return output(VPX_PLUGINS, "state", plugin_id) or "unknown"
 
 
+# Next to this file: /usr/libexec/vpinos/ when installed, the checkout's
+# copy when run from vpinos-core/src.
+CUSTOM_MENU = os.path.join(os.path.dirname(os.path.realpath(__file__)), "vpinos-custom-menu")
+
+
+@dataclass
+class CustomEntry:
+    id: str
+    name: str
+    help: str
+
+
+def custom_entries(*args: str) -> list[CustomEntry]:
+    """The cabinet owner's own entries from ~/.config/vpinos/menu.d/,
+    as vpinos-custom-menu reads and checks them (the only reader, shared
+    with the classic menu, the actions and the boot-on-startup login):
+    `list <section>` or `boot-list`. Sorted by NAME."""
+    found = []
+    for line in output(CUSTOM_MENU, *args).splitlines():
+        fields = line.split("\t")
+        if len(fields) >= 2 and fields[0] and fields[1]:
+            found.append(CustomEntry(fields[0], fields[1], fields[2] if len(fields) > 2 else ""))
+    return found
+
+
+def boot_mode_label() -> str:
+    """Boot on startup's value as the menus show it: a custom entry
+    (custom:<id>) by its NAME."""
+    mode = boot_mode()
+    if mode.startswith("custom:"):
+        return output(CUSTOM_MENU, "name", mode[len("custom:"):]) or mode
+    return mode
+
+
 def version() -> str:
     """vpinos-core's version is the VPinOS version (it moves with every
     update); os-release's VERSION_ID only names the ISO the system was
@@ -331,6 +365,13 @@ class Item:
     value: str = ""
     help: str = ""
     marked: Optional[bool] = None  # choice screens: True = the current value
+    # The option's id when key isn't one: items past 9 (custom entries,
+    # Boot on startup's custom choices) have no shortcut key, "".
+    id: str = ""
+
+    @property
+    def option_id(self) -> str:
+        return self.id or self.key
 
 
 SEPARATOR = None
@@ -390,7 +431,7 @@ class MenuScreen(Screen):
             if item is SEPARATOR:
                 menu.add_option(None)
             else:
-                menu.add_option(Option(self.prompt(item), id=item.key))
+                menu.add_option(Option(self.prompt(item), id=item.option_id))
         info = self.info()
         info_widget = self.query_one("#info", Static)
         # Plain text, not markup: plugin catalog text has "[Plugin.QR]"
@@ -416,18 +457,24 @@ class MenuScreen(Screen):
 
     def item_for(self, key: str) -> Optional[Item]:
         for item in self.current:
-            if item is not SEPARATOR and item.key == key:
+            if item is not SEPARATOR and item.key and item.key == key:
+                return item
+        return None
+
+    def item_with_id(self, option_id: str) -> Optional[Item]:
+        for item in self.current:
+            if item is not SEPARATOR and item.option_id == option_id:
                 return item
         return None
 
     @on(OptionList.OptionHighlighted)
     def show_help(self, event: OptionList.OptionHighlighted) -> None:
-        item = self.item_for(event.option_id or "")
+        item = self.item_with_id(event.option_id or "")
         self.query_one("#help", Static).update(Text(item.help if item else ""))
 
     @on(OptionList.OptionSelected)
     def select(self, event: OptionList.OptionSelected) -> None:
-        item = self.item_for(event.option_id or "")
+        item = self.item_with_id(event.option_id or "")
         if item:
             item.run()
 
@@ -438,7 +485,7 @@ class MenuScreen(Screen):
         if item:
             event.stop()
             menu = self.query_one("#menu", OptionList)
-            menu.highlighted = menu.get_option_index(item.key)
+            menu.highlighted = menu.get_option_index(item.option_id)
             item.run()
 
     def action_back(self) -> None:
@@ -456,6 +503,17 @@ class MenuScreen(Screen):
     def terminal(self, *action: str, restart: bool = False) -> Callable[[], None]:
         return lambda: self.app.run_action_in_terminal(action, restart=restart)
 
+    def custom_items(self, section: str, first: int) -> list[Optional[Item]]:
+        """The custom entries for this screen (SECTION in their file),
+        after its own items and numbered on from them, the same numbers
+        as the classic menu. Past 9 there's no shortcut key: they're
+        reached with the arrows, like any other item."""
+        return [
+            Item(str(n) if n <= 9 else "", entry.name, self.terminal("custom", entry.id),
+                 help=entry.help, id=f"custom:{entry.id}")
+            for n, entry in enumerate(custom_entries("list", section), first)
+        ]
+
 
 class ChoiceScreen(MenuScreen):
     """A setting with a few fixed values. Selecting one runs the setter
@@ -471,7 +529,8 @@ class ChoiceScreen(MenuScreen):
         cur = self.current_value()
         items: list[Optional[Item]] = []
         for n, (value, label, help_text) in enumerate(self.choices, 1):
-            items.append(Item(str(n), label, self.chooser(value, label), help=help_text, marked=value == cur))
+            items.append(Item(str(n) if n <= 9 else "", label, self.chooser(value, label),
+                              help=help_text, marked=value == cur, id=f"choice:{value}"))
         items += [SEPARATOR, Item("q", "Cancel, no change", self.action_back, help="Keep the current setting.")]
         return items
 
@@ -590,6 +649,12 @@ class MainScreen(MenuScreen):
             Item("3", "Tools", self.open(ToolsScreen), help="System info, VPX Editor, vpxtool and Pinscape-Cross."),
             Item("4", "Testing", self.open(TestingScreen), help="Try the cabinet out."),
             last,
+        ]
+        # Only with custom entries that aren't on Frontends or Tools.
+        if custom_entries("list", "custom"):
+            items.append(Item("6", "Custom", self.open(CustomScreen),
+                              help="Your own programs, from ~/.config/vpinos/menu.d/."))
+        items += [
             SEPARATOR,
             Item("q", "Quit to shell", self.quit, help="Leave the menu for a command prompt (type vpinos-menu to come back)."),
             Item("s", "Shutdown", self.confirm("Shut down now?", "shutdown"), help="Turn the cabinet off."),
@@ -675,7 +740,7 @@ class SetupVpinosScreen(MenuScreen):
                  help="Wired and Wi-Fi connections, and the hostname."),
         ]
         if settings_kept():
-            items.append(Item("5", "Boot on startup", self.open(BootModeScreen), value=boot_mode(),
+            items.append(Item("5", "Boot on startup", self.open(BootModeScreen), value=boot_mode_label(),
                               help="What starts when the cabinet is switched on."))
         return items + [SEPARATOR, self.back_item()]
 
@@ -853,11 +918,19 @@ class BootModeScreen(ChoiceScreen):
     # profile script, the audit check and the docs move together.
     title_text = "Boot on startup"
     setter = "set-boot-mode"
-    choices = [
+    builtin = [
         ("menu", "VPinOS menu", "Start in this menu (the default)."),
         ("vpinfe", "VPinFE", "Start straight in VPinFE."),
         ("vpx-frontend", "VPX Mini-Frontend", "Start straight in Visual Pinball's own mini-frontend."),
     ]
+
+    def items(self) -> list[Optional[Item]]:
+        # Then the custom entries with BOOT="yes", as custom:<id>.
+        self.choices = self.builtin + [
+            (f"custom:{entry.id}", entry.name, f"Start straight in {entry.name} (a custom entry).")
+            for entry in custom_entries("boot-list")
+        ]
+        return super().items()
 
     def current_value(self) -> str:
         return boot_mode()
@@ -961,6 +1034,7 @@ class FrontendsScreen(MenuScreen):
             Item("1", "VPinFE", self.terminal("vpinfe"), help="Start the VPinFE frontend."),
             Item("2", "VPX Mini-Frontend", self.terminal("vpx-frontend"),
                  help="Start Visual Pinball's own table browser (TableFolders in VPinballX.ini)."),
+            *self.custom_items("frontends", 3),
             SEPARATOR,
             self.back_item(),
         ]
@@ -1007,9 +1081,25 @@ class ToolsScreen(MenuScreen):
                  help="System info, and resetting a live USB's saved settings."),
             Item("2", "VPX", self.open(ToolsVpxScreen), help="VPX Editor and vpxtool."),
             Item("3", "DOF", self.open(ToolsDofScreen), help="Pinscape-Cross, for Pinscape Pico boards."),
+            *self.custom_items("tools", 4),
             SEPARATOR,
             self.back_item(),
         ]
+
+
+class CustomScreen(MenuScreen):
+    """Main menu item 6: the custom entries with no SECTION (or
+    SECTION="custom"). The main menu only shows it when there's one."""
+
+    title_text = "Custom"
+
+    def info(self) -> str:
+        if custom_entries("list", "custom"):
+            return ""
+        return "No custom entries. Add one in ~/.config/vpinos/menu.d/ (see vpinos-custom-menu check)."
+
+    def items(self) -> list[Optional[Item]]:
+        return [*self.custom_items("custom", 1), SEPARATOR, self.back_item()]
 
 
 class ToolsVpxScreen(MenuScreen):

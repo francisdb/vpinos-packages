@@ -62,6 +62,13 @@ if [ -z "$SSH_CONNECTION" ] && [ -t 0 ]; then
             /usr/libexec/vpinos/vpinos-vpx-frontend.sh
             /usr/bin/vpinos-launch vpinball /opt/vpinball/VPinballX_BGFX
             ;;
+        custom:*)
+            # The cabinet owner's own entry (BOOT="yes" in
+            # ~/.config/vpinos/menu.d/<id>.conf, see vpinos-custom-menu).
+            # Deleted or broken since it was picked: logged, then the
+            # menu, like an unknown value.
+            /usr/libexec/vpinos/vpinos-custom-menu boot "${boot_mode#custom:}"
+            ;;
         menu | "")
             ;;
         *)

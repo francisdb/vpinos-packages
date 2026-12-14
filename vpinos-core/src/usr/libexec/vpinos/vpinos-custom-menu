@@ -1,0 +1,219 @@
+#!/bin/sh
+# Custom menu entries: the cabinet owner's own programs on the VPinOS
+# menu, one file each in ~/.config/vpinos/menu.d/ ($XDG_CONFIG_HOME),
+# which no package touches. The only code that reads that folder: both
+# menus, vpinos-menu-actions and /etc/profile.d/vpinos-menu.sh all go
+# through here, so an entry means the same thing everywhere.
+#
+#   # ~/.config/vpinos/menu.d/kiki-frontend.conf
+#   NAME="VPX Mini-Frontend - Kiki"
+#   HELP="Visual Pinball's table browser with only the Kiki tables."
+#   COMMAND="/home/vpinos/kiki-tables/kiki-frontend.sh"
+#   SECTION="frontends"     # optional: custom (default), frontends, tools
+#   LAUNCH="none"           # optional: none (default), vpinball, kiosk,
+#                           #   windowed, x11
+#   BOOT="yes"              # optional: also offered in Boot on startup
+#
+# The file name, without .conf, is the entry's id: letters, digits, ".",
+# "_" and "-" only, so it can go on a command line and into
+# /etc/vpinos/boot-mode ("custom:<id>") as it is. COMMAND is an absolute
+# path to an executable, run with no arguments, as the menu's user, in
+# the menu's terminal; the menu comes back when it exits.
+#
+# LAUNCH says whether it needs a screen:
+#   none      runs in the terminal, no Hyprland: a shell command, or a
+#             script that calls vpinos-launch itself (in the foreground,
+#             never setsid/nohup/&: vpinos-launch runs Hyprland on this
+#             terminal and returns when the program exits)
+#   vpinball  vpinos-launch vpinball COMMAND: fullscreen, VPX plugins
+#             synced first, rotation left to VPX (for a VPX build or
+#             VPX wrapper)
+#   kiosk     vpinos-launch custom-<id> COMMAND: fullscreen, with the
+#             Table Screen Rotation applied
+#   windowed  vpinos-launch windowed COMMAND: a floating window
+#   x11       vpinos-launch x11 COMMAND: windowed, under Xwayland
+#
+# The files are read, never sourced: one KEY="value" per line, the value
+# without double quotes in it, like the VPX plugin catalog. An entry
+# that breaks a rule is left off the menus; `check` says why.
+#
+#   vpinos-custom-menu list <section>   valid entries of that section,
+#                                       sorted by NAME: id<TAB>NAME<TAB>HELP
+#   vpinos-custom-menu boot-list        the same, for the BOOT="yes" ones
+#   vpinos-custom-menu name <id>        the entry's NAME
+#   vpinos-custom-menu problem <id>     why it can't run (exit 1), or nothing
+#   vpinos-custom-menu bootable <id>    exit 0 if Boot on startup can use it
+#   vpinos-custom-menu run <id>         runs COMMAND, exits with its code
+#                                       (126 when the entry can't run)
+#   vpinos-custom-menu boot <id>        run, for the boot-on-startup login
+#   vpinos-custom-menu check            every file, and what's wrong with it
+
+DIR="${XDG_CONFIG_HOME:-$HOME/.config}/vpinos/menu.d"
+TAB=$(printf '\t')
+
+log() {
+    { echo "$(date -Is): vpinos-custom-menu: $*" >>/var/log/vpinos-menu.log; } 2>/dev/null || :
+}
+
+# field <file> <KEY>: the value of the first KEY="value" line.
+field() {
+    sed -n "s/^$2=\"\([^\"]*\)\"[[:space:]]*\$/\1/p" "$1" 2>/dev/null | head -n 1 | tr "$TAB" ' '
+}
+
+valid_id() {
+    case "$1" in
+        "" | *[!A-Za-z0-9._-]*) return 1 ;;
+    esac
+}
+
+# SECTION, lower case; anything but frontends or tools is custom.
+section() {
+    s=$(field "$1" SECTION | tr 'A-Z' 'a-z')
+    case "$s" in
+        frontends | tools) echo "$s" ;;
+        *) echo custom ;;
+    esac
+}
+
+is_boot() {
+    [ "$(field "$1" BOOT | tr 'A-Z' 'a-z')" = yes ]
+}
+
+# LAUNCH, lower case, "none" when missing.
+launch_mode() {
+    l=$(field "$1" LAUNCH | tr 'A-Z' 'a-z')
+    echo "${l:-none}"
+}
+
+# problem <id>: why the entry can't be used, or nothing if it can.
+problem() {
+    if ! valid_id "$1"; then
+        echo "the file name may only use letters, digits, '.', '_' and '-'"
+        return
+    fi
+    f="$DIR/$1.conf"
+    if [ ! -f "$f" ]; then
+        echo "there's no $f"
+        return
+    fi
+    # The menu runs what the file names, so only its owner (or root) may
+    # be able to change it.
+    if [ -z "$(find "$f" -maxdepth 0 \( -user "$(id -u)" -o -user 0 \) ! -perm /002 -print 2>/dev/null)" ]; then
+        echo "the file has to belong to $(id -un) and not be writable by others"
+        return
+    fi
+    if [ -z "$(field "$f" NAME)" ]; then
+        echo 'there is no NAME="..." line'
+        return
+    fi
+    cmd=$(field "$f" COMMAND)
+    case "$cmd" in
+        "") echo 'there is no COMMAND="..." line' ;;
+        /*)
+            if [ ! -f "$cmd" ] || [ ! -x "$cmd" ]; then
+                echo "COMMAND $cmd isn't an executable file"
+            fi
+            ;;
+        *) echo "COMMAND $cmd isn't an absolute path (it has to start with /)"; return ;;
+    esac
+    case "$(launch_mode "$f")" in
+        none | vpinball | kiosk | windowed | x11) ;;
+        *) echo "LAUNCH has to be none, vpinball, kiosk, windowed or x11" ;;
+    esac
+}
+
+# entries: the id of every *.conf in the folder.
+entries() {
+    for f in "$DIR"/*.conf; do
+        [ -f "$f" ] || continue
+        id=${f##*/}
+        echo "${id%.conf}"
+    done
+}
+
+# list_entries <section|""> <boot: 1 or 0>
+list_entries() {
+    entries | while read -r id; do
+        [ -z "$(problem "$id")" ] || continue
+        f="$DIR/$id.conf"
+        [ -z "$1" ] || [ "$(section "$f")" = "$1" ] || continue
+        [ "$2" = 0 ] || is_boot "$f" || continue
+        name=$(field "$f" NAME)
+        printf '%s\t%s\t%s\t%s\n' "$name" "$id" "$name" "$(field "$f" HELP)"
+    done | sort -f -t "$TAB" -k1,1 -k2,2 | cut -f2-
+}
+
+run() {
+    p=$(problem "$1")
+    if [ -n "$p" ]; then
+        echo "Custom menu entry \"$1\" can't run: $p."
+        log "custom/$1 can't run: $p"
+        return 126
+    fi
+    cmd=$(field "$DIR/$1.conf" COMMAND)
+    launch=$(launch_mode "$DIR/$1.conf")
+    log "running custom/$1 (LAUNCH=$launch): $cmd"
+    case "$launch" in
+        none) "$cmd" ;;
+        vpinball) /usr/bin/vpinos-launch vpinball "$cmd" ;;
+        kiosk) /usr/bin/vpinos-launch "custom-$1" "$cmd" ;;
+        windowed | x11) /usr/bin/vpinos-launch "$launch" "$cmd" ;;
+    esac
+    rc=$?
+    log "custom/$1 exited $rc"
+    return $rc
+}
+
+case "$1" in
+    list)
+        case "$2" in
+            custom | frontends | tools) list_entries "$2" 0 ;;
+            *) echo "usage: vpinos-custom-menu list custom|frontends|tools" >&2; exit 2 ;;
+        esac
+        ;;
+    boot-list)
+        list_entries "" 1
+        ;;
+    name)
+        valid_id "$2" && field "$DIR/$2.conf" NAME
+        ;;
+    problem)
+        p=$(problem "$2")
+        [ -z "$p" ] || { echo "$p"; exit 1; }
+        ;;
+    bootable)
+        [ -n "$2" ] && [ -z "$(problem "$2")" ] && is_boot "$DIR/$2.conf"
+        ;;
+    run)
+        run "$2"
+        ;;
+    boot)
+        # The profile script's custom:<id> arm. Fails safe like an
+        # unknown boot-mode: logged, then the menu.
+        if [ -z "$(problem "$2")" ] && is_boot "$DIR/$2.conf"; then
+            run "$2"
+        else
+            log "boot-mode custom:$2 isn't a valid BOOT=\"yes\" entry ($(problem "$2")), falling back to menu"
+        fi
+        ;;
+    check)
+        echo "Custom menu entries in $DIR:"
+        [ -n "$(entries)" ] || echo "  none"
+        entries | while read -r id; do
+            f="$DIR/$id.conf"
+            p=$(problem "$id")
+            if [ -n "$p" ]; then
+                echo "  $id: skipped, $p"
+            else
+                extra=""
+                is_boot "$f" && extra=", Boot on startup"
+                echo "  $id: \"$(field "$f" NAME)\" in $(section "$f"), LAUNCH=$(launch_mode "$f")$extra"
+            fi
+        done
+        exit 0
+        ;;
+    *)
+        echo "usage: vpinos-custom-menu list <section> | boot-list | name <id> | bootable <id> | run <id> | boot <id> | check" >&2
+        exit 2
+        ;;
+esac

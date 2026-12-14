@@ -587,9 +587,25 @@ action_set_boot_mode() {
         menu) msg="Will boot to the VPinOS menu on next startup." ;;
         vpinfe) msg="Will boot straight to VPinFE on next startup." ;;
         vpx-frontend) msg="Will boot straight to the VPX Mini-Frontend on next startup." ;;
-        *) echo "usage: set-boot-mode menu|vpinfe|vpx-frontend" >&2; return 2 ;;
+        # A custom entry with BOOT="yes" (vpinos-custom-menu). The profile
+        # script checks it again at boot: an entry deleted or broken since
+        # falls back to the menu.
+        custom:*)
+            if ! /usr/libexec/vpinos/vpinos-custom-menu bootable "${1#custom:}"; then
+                echo "\"${1#custom:}\" isn't a custom menu entry with BOOT=\"yes\". No change made."
+                return 3
+            fi
+            msg="Will boot straight to $(/usr/libexec/vpinos/vpinos-custom-menu name "${1#custom:}") on next startup."
+            ;;
+        *) echo "usage: set-boot-mode menu|vpinfe|vpx-frontend|custom:<id>" >&2; return 2 ;;
     esac
-    echo "$1" > /etc/vpinos/boot-mode
+    # Exit 3 (refused) if the write fails, so both menus say so instead
+    # of reporting a change that didn't happen.
+    if ! echo "$1" > /etc/vpinos/boot-mode; then
+        log "couldn't write /etc/vpinos/boot-mode ($1)"
+        echo "Couldn't save the setting to /etc/vpinos/boot-mode. No change made."
+        return 3
+    fi
     log "boot-mode set to $1"
     echo "$msg"
 }
@@ -924,6 +940,42 @@ action_vr_log() {
     trap 'true' INT
     /usr/libexec/vpinos/vpinos-vr.sh log
     trap - INT
+}
+
+# --- Custom entries ----------------------------------------------------
+
+# The cabinet owner's own entries, from ~/.config/vpinos/menu.d/ (see
+# vpinos-custom-menu), on Custom, Frontends or Tools. <id> is the entry's
+# file name; vpinos-custom-menu reads its COMMAND again, so the menus
+# never pass a path. The command runs here, in the menu's terminal, as
+# this user. Its exit code is only logged: a graphical one ends with
+# vpinos-launch, whose code is Hyprland's, not the program's. An entry
+# that can't run at all stays on screen until Enter.
+action_custom() {
+    log "selected custom/$1"
+    problem=$(/usr/libexec/vpinos/vpinos-custom-menu problem "$1")
+    if [ -n "$problem" ]; then
+        log "custom/$1 can't run: $problem"
+        echo "This custom menu entry can't run: $problem."
+        echo "vpinos-custom-menu check lists every entry and what's wrong with it."
+        pause
+        return 1
+    fi
+    /usr/libexec/vpinos/vpinos-custom-menu run "$1"
+}
+
+# What /etc/vpinos/boot-mode holds, as the menus show it: a custom
+# entry by its NAME.
+boot_mode_label() {
+    mode=$(cat /etc/vpinos/boot-mode 2>/dev/null)
+    case "$mode" in
+        "") echo menu ;;
+        custom:*)
+            name=$(/usr/libexec/vpinos/vpinos-custom-menu name "${mode#custom:}")
+            echo "${name:-$mode}"
+            ;;
+        *) echo "$mode" ;;
+    esac
 }
 
 # ------------------------------------------------------------------------
