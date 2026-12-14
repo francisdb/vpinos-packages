@@ -40,9 +40,10 @@ seed() {
 #        copies themes/ into frontend_themes/ and downloads Revolution
 #        2.0.0. Seeding a vpinfe.json here would stop that conversion,
 #        because VPinFE only converts when there's no vpinfe.json.
-#   A fresh install with 3.0 (no vpinfe.ini, no vpinfe.json) gets its own
-#   defaults once the ISO ships 3.0 -- not yet: until then every cabinet
-#   on 3.0 got there from 2.x through the beta.
+#   A fresh install with 3.0 (no vpinfe.ini, no vpinfe.json) gets no
+#   VPinOS defaults yet: existing cabinets upgrade from 2.x and convert,
+#   but an ISO that installs 3.0 needs a vpinfe.json and Revolution 2.x
+#   seeded here first (convert2vpinos3-0.md, phase 3).
 setup_vpinfe() {
     getent passwd vpinos >/dev/null || return 0
     home=$(getent passwd vpinos | cut -d: -f6)
@@ -67,6 +68,16 @@ case "$1" in
 
     configure)
         mkdir -p /etc/vpinos
+
+        # The beta channel is retired (core 1.1.47): VPinFE 3.0.0 is
+        # stable, and every VPinFE beta (3.0.0~beta.N) sorts below it, so
+        # testers already moved to it with a normal upgrade. Cabinets that
+        # joined still list the apt-beta source; it's removed here, so
+        # nothing is ever installed from it again. The apt-beta release
+        # stays online until every cabinet has done this (deb-repo
+        # README, "Beta channel (retired)"). The installed vpinfe isn't
+        # touched.
+        rm -f /etc/apt/sources.list.d/vpinos-beta.list
         # hyprland-installer.conf is no longer seeded: hyprland.conf's
         # windowed mode replaced it. Cabinets seeded before that keep
         # their copy, and vpinos-launch still falls back to it while

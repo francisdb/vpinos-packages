@@ -193,11 +193,6 @@ def vpx_editor_state() -> str:
     return "not installed"
 
 
-def vpinfe_beta_state() -> str:
-    """joined or off (vpinos-vpinfe-beta-setup.sh status)."""
-    return output("/usr/libexec/vpinos/vpinos-vpinfe-beta-setup.sh", "status") or "off"
-
-
 def vpxtool_state() -> str:
     if output("/usr/libexec/vpinos/vpinos-vpxtool-setup.sh", "status") == "installed":
         return ""
@@ -644,7 +639,7 @@ class MainScreen(MenuScreen):
                          help="Install VPinOS from this USB stick to a disk.")
         items: list[Optional[Item]] = [
             Item("1", "Setup/Configuration", self.open(SetupScreen),
-                 help="VPinOS, VPX (VR included) and VPinFE settings, and the beta channel."),
+                 help="VPinOS, VPX (VR included) and VPinFE settings."),
             Item("2", "Frontends", self.open(FrontendsScreen), help="VPinFE, or Visual Pinball's own mini-frontend."),
             Item("3", "Tools", self.open(ToolsScreen), help="System info, VPX Editor, vpxtool and Pinscape-Cross."),
             Item("4", "Testing", self.open(TestingScreen), help="Try the cabinet out."),
@@ -717,8 +712,6 @@ class SetupScreen(MenuScreen):
                  help="Visual Pinball: VPXConfig, the optional addon plugins, VR, Capture Media, VPXMedia."),
             Item("3", "VPinFE", self.open(SetupVpinfeScreen),
                  help="VPinFE's button and controller mapping."),
-            Item("4", "Beta Channel", self.open(SetupBetaScreen),
-                 help="Try beta versions before they're released, such as VPinFE 3.0."),
             SEPARATOR,
             self.back_item(),
         ]
@@ -854,18 +847,6 @@ class SetupVpinfeScreen(MenuScreen):
         ]
 
 
-class SetupBetaScreen(MenuScreen):
-    title_text = "Beta Channel"
-
-    def items(self) -> list[Optional[Item]]:
-        return [
-            Item("1", "VPinFE 3.0 Beta", self.open(VpinfeBetaScreen), value=vpinfe_beta_state(),
-                 help="Try the VPinFE 3.0 beta, or go back to VPinFE 2.x."),
-            SEPARATOR,
-            self.back_item(),
-        ]
-
-
 class MonitorPickScreen(MenuScreen):
     """Which screen a windowed program opens on. The picked connector name
     is passed to `action` in vpinos-menu-actions."""
@@ -971,25 +952,6 @@ class BootModeScreen(ChoiceScreen):
 
     def current_value(self) -> str:
         return boot_mode()
-
-
-class VpinfeBetaScreen(MenuScreen):
-    """Join or Leave, each run in the terminal: they install through apt,
-    whose output has to stay visible (vpinos-vpinfe-beta-setup.sh). The
-    action asks before it changes anything."""
-
-    title_text = "VPinFE 3.0 Beta"
-
-    def items(self) -> list[Optional[Item]]:
-        joined = vpinfe_beta_state() == "joined"
-        return [
-            Item("1", "Join", self.terminal("vpinfe-beta", "join"), marked=joined,
-                 help="Install the VPinFE 3.0 beta; Update VPinOS keeps it on the newest beta."),
-            Item("2", "Leave", self.terminal("vpinfe-beta", "leave"), marked=not joined,
-                 help="Go back to VPinFE 2.x with your settings from before the beta."),
-            SEPARATOR,
-            self.back_item(),
-        ]
 
 
 class VpxPluginsScreen(MenuScreen):

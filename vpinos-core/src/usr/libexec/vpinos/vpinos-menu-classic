@@ -261,7 +261,6 @@ setup_submenu() {
         echo "1) VPinOS"
         echo "2) VPX"
         echo "3) VPinFE"
-        echo "4) Beta Channel"
         echo "q) Back"
         echo "=============================="
         choose
@@ -269,7 +268,6 @@ setup_submenu() {
             1) setup_vpinos_submenu ;;
             2) setup_vpx_submenu ;;
             3) setup_vpinfe_submenu ;;
-            4) setup_beta_submenu ;;
             q|Q) return ;;
             *) invalid ;;
         esac
@@ -414,46 +412,6 @@ setup_vpinfe_submenu() {
         choose
         case "$choice" in
             1) action_vpinfe_map_controls ;;
-            q|Q) return ;;
-            *) invalid ;;
-        esac
-    done
-}
-
-setup_beta_submenu() {
-    while true; do
-        clear
-        print_logo
-        echo "Setup/Configuration > Beta Channel"
-        echo "=============================="
-        echo "1) VPinFE 3.0 Beta: $(vpinfe_beta_state)"
-        echo "q) Back"
-        echo "=============================="
-        choose
-        case "$choice" in
-            1) vpinfe_beta_submenu ;;
-            q|Q) return ;;
-            *) invalid ;;
-        esac
-    done
-}
-
-vpinfe_beta_submenu() {
-    while true; do
-        clear
-        print_logo
-        echo "       VPinFE 3.0 Beta"
-        echo "=============================="
-        echo "Currently: $(vpinfe_beta_state)"
-        echo
-        echo "1) Join (install the VPinFE 3.0 beta)"
-        echo "2) Leave (back to VPinFE 2.x)"
-        echo "q) Back"
-        echo "=============================="
-        choose
-        case "$choice" in
-            1) clear; action_vpinfe_beta join; return ;;
-            2) clear; action_vpinfe_beta leave; return ;;
             q|Q) return ;;
             *) invalid ;;
         esac

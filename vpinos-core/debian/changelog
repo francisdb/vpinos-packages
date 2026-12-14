@@ -1,3 +1,17 @@
+vpinos-core (1.1.47) trixie; urgency=medium
+
+  * VPinFE 3.0 is released, so the beta channel is closed: the Beta
+    Channel menu (Setup/Configuration > Beta Channel > VPinFE 3.0 Beta)
+    is gone, and a cabinet that joined the beta has the beta source
+    removed. Testers were already moved to VPinFE 3.0 by Update VPinOS;
+    nothing on the cabinet is reinstalled.
+  * Upgrading to VPinFE 3.0 on a cabinet with more than one screen: open
+    Setup/Configuration > VPinOS > VPinOS Configuration and Save once, so
+    VPinFE 3.0's windows go to the right screens. VPinFE converts its own
+    settings on its first start.
+
+ -- Superhac <superhac007@gmail.com>  Mon, 14 Dec 2026 17:48:41 -0600
+
 vpinos-core (1.1.46) trixie; urgency=medium
 
   * VPXMedia: Setup/Configuration > VPX > VPXMedia gets wheels, logos,
