@@ -87,12 +87,16 @@ function monitorRow(m) {
       onchange: () => { draft.roles[m.name] = role; render(); },
     }),
     h("span", {}, role)));
-  const rateOpts = m.rates.map((rate) => h("label", { class: "radio" },
+  // "preferred" (vpinos-config's PREFERRED_RATE) comes first: Hyprland
+  // then uses the timing the display's EDID marks as preferred, for
+  // displays that show no signal at the explicit WxH@rate.
+  const rateOpts = ["preferred", ...m.rates].map((rate) => h("label", { class: "radio" },
     h("input", {
       type: "radio", name: "rate-" + m.name, value: String(rate), checked: draft.rates[m.name] === rate,
       onchange: () => { draft.rates[m.name] = rate; render(); },
     }),
-    h("span", {}, String(rate))));
+    h("span", { title: rate === "preferred" ? "The display's own preferred mode (EDID)" : null },
+      rate === "preferred" ? "Preferred" : String(rate))));
   return h("div", { class: "row card-row" },
     h("div", { class: "col monitor" },
       h("div", { class: "mon-name" }, m.name, h("span", { class: "muted small" }, ` (ID ${m.id})`)),

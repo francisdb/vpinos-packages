@@ -1,3 +1,12 @@
+vpinos-core (1.1.51) trixie; urgency=medium
+
+  * VPinOS Configuration: the REFRESH RATE column has a new first choice,
+    Preferred, which runs the screen at the mode its EDID marks as
+    preferred. Use it for a screen that shows no signal (for example a
+    white LCD DMD) once VPX or a frontend starts.
+
+ -- Superhac <superhac007@gmail.com>  Tue, 15 Dec 2026 07:24:34 -0600
+
 vpinos-core (1.1.50) trixie; urgency=medium
 
   * VPXMedia: one account can now sync several cabinets. Each cabinet
