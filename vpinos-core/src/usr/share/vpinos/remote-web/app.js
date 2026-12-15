@@ -265,16 +265,16 @@ for (const b of document.querySelectorAll(".pad")) {
   b.addEventListener("contextmenu", (e) => e.preventDefault());
 }
 
-// Start (keys mode only): the 1 key, VPX's default Start ("start" on the server).
+// Launch (keys mode only): VPX's Launch Ball key, Enter ("launch" on the server).
 {
-  const b = $("start");
+  const b = $("launch");
   const stop = () => b.classList.remove("pressed");
   b.addEventListener("pointerdown", (e) => {
     e.preventDefault();
     if (mode !== "keys") return;
     b.classList.add("pressed");
     buzz();
-    realKey({ key: "start" });
+    realKey({ key: "launch" });
   });
   for (const ev of ["pointerup", "pointerleave", "pointercancel"]) b.addEventListener(ev, stop);
   b.addEventListener("contextmenu", (e) => e.preventDefault());

@@ -4,6 +4,10 @@ vpinos-core (1.1.55) trixie; urgency=medium
     stopped it, and the page couldn't connect until the cabinet was
     restarted. A remote that a past update stopped starts again with this
     update. When Remote Control is off, an update still never starts it.
+  * VPinOS Remote: the START button is now Launch, and presses Visual
+    Pinball's Launch Ball key (Enter) instead of Start (1). In the
+    mini-frontend it plays the selected table instead of opening its
+    actions menu, and in a game it launches the ball.
 
  -- Superhac <superhac007@gmail.com>  Tue, 15 Dec 2026 13:28:23 -0600
 
