@@ -204,11 +204,14 @@ EOF
         fi
 
         # VPinOS Remote, if it's on, runs the new vpinos-remote now
-        # rather than the old one until the next boot. try-restart: never
-        # starts it when it's off (dh_installsystemd --no-start leaves it
-        # alone, see debian/rules).
-        if [ -d /run/systemd/system ]; then
-            systemctl try-restart vpinos-remote.service || true
+        # rather than the old one until the next boot. "On" is enabled
+        # (Remote Control does enable --now / disable --now), so an
+        # enabled remote is restarted whether it's running or not: up to
+        # core 1.1.54 the upgrade stopped it in preinst and try-restart
+        # then left it stopped until a reboot. This brings those back
+        # too. Never started when it's off.
+        if [ -d /run/systemd/system ] && systemctl is-enabled --quiet vpinos-remote.service 2>/dev/null; then
+            systemctl restart vpinos-remote.service || true
         fi
 
         # Apply 70-vpinos-usb-open.rules to boards that are already

@@ -18,13 +18,15 @@ override_dh_auto_install:
 # "save settings to USB" picked (see its own comment).
 # vpinos-remote.service (VPinOS Remote, the phone remote) is off until
 # Setup/Configuration > VPinOS > Remote Control turns it on; the postinst
-# restarts it on upgrade if it's running.
+# restarts it on upgrade if it's on. --no-stop-on-upgrade: without it
+# debhelper stops it in preinst, and it stayed off after every update
+# until a reboot (core 1.1.52-1.1.54).
 override_dh_installsystemd:
 	dh_installsystemd --no-start vpinos-hosts.service
 	dh_installsystemd --no-start vpinos-persistence.service
 	dh_installsystemd --no-start vpinos-console-rotation.service
 	dh_installsystemd --no-enable --no-start vpinos-fetch-tables.service
-	dh_installsystemd --no-enable --no-start vpinos-remote.service
+	dh_installsystemd --no-enable --no-start --no-stop-on-upgrade vpinos-remote.service
 
 # Modes don't depend on the build host's checkout. sudo silently
 # ignores a sudoers.d file that isn't exactly 0440; the root helpers are
