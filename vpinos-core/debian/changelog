@@ -1,3 +1,14 @@
+vpinos-core (1.1.48) trixie; urgency=medium
+
+  * New installs and the live USB with VPinFE 3.0 now get VPinOS's VPinFE
+    settings (tables in /home/vpinos/tables, VPX at /opt/vpinball) and the
+    VPinFE 3.0 Revolution theme (2.0.0), so VPinFE starts set up and with
+    its theme even without internet. VPinFE converts the settings to its
+    3.0 format on its first start, the same way upgraded cabinets did.
+    Existing cabinets are not changed.
+
+ -- Superhac <superhac007@gmail.com>  Mon, 14 Dec 2026 18:14:52 -0600
+
 vpinos-core (1.1.47) trixie; urgency=medium
 
   * VPinFE 3.0 is released, so the beta channel is closed: the Beta

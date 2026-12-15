@@ -1,0 +1,345 @@
+/* Revolution - plain CSS, no framework. Every size is in vmin so the page holds its shape
+   on a wide desktop screen and on a cabinet's tall one. */
+
+:root {
+  --text: #fff8ee;
+  --dim: rgba(255, 248, 238, 0.58);
+  --warm: #ffb95d;
+  --cool: #7ce3eb;
+  --gold: linear-gradient(135deg, #ffb24a, #ffd166);
+  --glass: rgba(14, 18, 24, 0.62);
+  --line: rgba(255, 255, 255, 0.1);
+  --radius: 3vmin;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background:
+    radial-gradient(circle at 16% 16%, rgba(255, 115, 43, 0.24), transparent 24%),
+    radial-gradient(circle at 82% 14%, rgba(255, 196, 78, 0.2), transparent 22%),
+    radial-gradient(circle at 72% 76%, rgba(19, 168, 184, 0.14), transparent 28%),
+    linear-gradient(180deg, #1a1210 0%, #0a0d12 52%, #020304 100%);
+  color: var(--text);
+  font-family: "Trebuchet MS", "Segoe UI", sans-serif;
+  overflow: hidden;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+/* The stage fills the screen. It is styled by class, not by id: an id would outrank the
+   rules in vpinfe-style.css that give .vpinfe-upright its position and size, and the page
+   would stop turning on a sideways cabinet screen. */
+.stage {
+  position: relative;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  padding: 1.9vmin;
+}
+
+.panel {
+  box-sizing: border-box;
+  display: grid;
+  grid-template-columns: 14% minmax(0, 1fr);
+  gap: 3.3vmin;
+  width: 100%;
+  height: 100%;
+  padding: 3.3vmin;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--glass);
+  box-shadow: 0 2vmin 6vmin rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+/* --- The wheel --------------------------------------------------------------------- */
+
+/* Seven cards laid over a track one slot taller than the column at each end, so five
+   show and the ends slide in from outside. */
+.wheel {
+  position: relative;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* The glow behind the selected card, which is always the middle fifth. */
+.wheel::before {
+  content: "";
+  position: absolute;
+  inset: 38% -12%;
+  background: radial-gradient(ellipse at center, rgba(255, 150, 60, 0.4), transparent 68%);
+}
+
+.track {
+  position: absolute;
+  inset: -20% 0;
+  display: grid;
+  grid-template-rows: repeat(7, 1fr);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.track li {
+  box-sizing: border-box;
+  display: grid;
+  place-items: center;
+  padding: 0.9vmin;
+  min-width: 0;
+  min-height: 0;
+  opacity: 0.24;
+  transform: scale(0.72);
+  filter: saturate(0.55) brightness(0.8) drop-shadow(0 0 0 rgba(255, 170, 60, 0));
+}
+
+.track li[data-offset="-1"],
+.track li[data-offset="1"] {
+  opacity: 0.82;
+  transform: scale(0.88);
+  filter: saturate(1) brightness(1) drop-shadow(0 0 0 rgba(255, 170, 60, 0));
+}
+
+.track li[data-offset="0"] {
+  opacity: 1;
+  transform: scale(1.08);
+  filter: saturate(1.18) brightness(1.08) drop-shadow(0 0 1.6vmin rgba(255, 170, 60, 0.65));
+}
+
+.track li[data-offset="-3"],
+.track li[data-offset="3"] {
+  opacity: 0;
+}
+
+.track img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+
+/* Shown in place of the picture when a table has no wheel. */
+.track span {
+  font-size: 2.2vmin;
+  font-weight: 700;
+  line-height: 1.15;
+  text-align: center;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+  max-height: 100%;
+  overflow: hidden;
+}
+
+/* --- The selection ----------------------------------------------------------------- */
+
+.detail {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  gap: 2.4vmin;
+  min-width: 0;
+  min-height: 0;
+}
+
+.title {
+  display: flex;
+  align-items: center;
+  gap: 2.4vmin;
+  min-width: 0;
+}
+
+.cab {
+  flex: none;
+  width: 13vmin;
+  height: 13vmin;
+  object-fit: contain;
+}
+
+.heading {
+  min-width: 0;
+}
+
+.eyebrow {
+  margin: 0 0 0.6vmin;
+  color: var(--warm);
+  font-size: 1.7vmin;
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+}
+
+h1 {
+  margin: 0;
+  font-size: 5vmin;
+  line-height: 1.05;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+
+.meta {
+  margin: 0.9vmin 0 0;
+  color: var(--cool);
+  font-size: 2vmin;
+}
+
+/* --- The table's art --------------------------------------------------------------- */
+
+.hero {
+  position: relative;
+  container-type: size;
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: #05070a;
+}
+
+#art,
+#collection-art {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+/* The picker shows the collection picture in place of the table's art. */
+#collection-art {
+  object-fit: contain;
+  background: radial-gradient(circle at 50% 40%, rgba(19, 168, 184, 0.35), transparent 70%);
+}
+
+[data-view="collections"] #art,
+[data-view="tables"] #collection-art {
+  display: none;
+}
+
+/* Hidden until core has measured the picture, so it never shows the wrong way up. The
+   box is sized from the hero because a turned picture's width is the hero's height. */
+#art > .art-media {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0;
+  transform: translate(-50%, -50%) rotate(var(--vpinfe-playfield-media-rotation, 0deg));
+  transition: opacity 180ms ease;
+}
+
+#art > .art-media[data-vpinfe-turned] {
+  opacity: 1;
+}
+
+#art > .art-media[data-vpinfe-turned="true"] {
+  width: 100cqh;
+  height: 100cqw;
+}
+
+/* --- Features ---------------------------------------------------------------------- */
+
+.sections {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2.4vmin;
+}
+
+.tags-section {
+  min-width: 0;
+}
+
+/* A collection has no features to show. */
+[data-view="collections"] .sections {
+  display: none;
+}
+
+h2 {
+  margin: 0 0 1.1vmin;
+  color: var(--dim);
+  font-size: 1.6vmin;
+  font-weight: 400;
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+}
+
+.tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1vmin;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tags li {
+  padding: 0.8vmin 1.7vmin;
+  border: 1px solid var(--line);
+  border-radius: 99vmin;
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--dim);
+  font-size: 1.7vmin;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  opacity: 0.55;
+}
+
+.tags li.on {
+  border-color: transparent;
+  background: var(--gold);
+  color: #1c1308;
+  opacity: 1;
+}
+
+.empty {
+  grid-area: 1 / 1 / -1 / -1;
+  align-self: center;
+  justify-self: center;
+  font-size: 3vmin;
+  color: var(--dim);
+}
+
+.vpinfe-launch-spinner {
+  border-top-color: #ffb24a;
+}
+
+/* --- A tall screen ------------------------------------------------------------------ */
+
+/* The detail goes on top and the wheel runs along the bottom. */
+[data-vpinfe-surface="portrait"] .panel {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) 16%;
+}
+
+[data-vpinfe-surface="portrait"] .detail {
+  grid-row: 1;
+}
+
+[data-vpinfe-surface="portrait"] .wheel {
+  grid-row: 2;
+}
+
+[data-vpinfe-surface="portrait"] .wheel::before {
+  inset: -12% 38%;
+}
+
+[data-vpinfe-surface="portrait"] .track {
+  inset: 0 -20%;
+  grid-template-rows: none;
+  grid-template-columns: repeat(7, 1fr);
+}
+
+[data-vpinfe-surface="portrait"] .cab {
+  width: 10vmin;
+  height: 10vmin;
+}
+
+[data-vpinfe-surface="portrait"] h1 {
+  font-size: 4.2vmin;
+}
+
+[data-vpinfe-surface="portrait"] .tags li {
+  padding: 0.6vmin 1.3vmin;
+  font-size: 1.5vmin;
+}
