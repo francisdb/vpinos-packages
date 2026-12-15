@@ -190,6 +190,35 @@ boot_mode_submenu() {
     done
 }
 
+# VPinOS Remote, the phone remote on port 7777. The remote drives the
+# Textual menu only; from this menu it can still shut down and reboot.
+remote_control_submenu() {
+    while true; do
+        clear
+        print_logo
+        echo "        Remote Control"
+        echo "=============================="
+        cur=$(remote_control_label)
+        echo "Currently: $cur"
+        if [ "$cur" = on ]; then
+            addrs=$(remote_control_addresses)
+            echo "Open on your phone: ${addrs:-no network connection yet}"
+        fi
+        echo
+        echo "1) On"
+        echo "2) Off"
+        echo "q) Cancel, no change"
+        echo "=============================="
+        choose
+        case "$choice" in
+            1) action_set_remote_control on; after_set $?; return ;;
+            2) action_set_remote_control off; after_set $?; return ;;
+            q|Q) return ;;
+            *) invalid ;;
+        esac
+    done
+}
+
 gpu_driver_submenu() {
     while true; do
         clear
@@ -286,8 +315,9 @@ setup_vpinos_submenu() {
         echo "2) GPU Driver: $gcur"
         echo "3) VPinOS Configuration"
         echo "4) Network Settings"
+        echo "5) Remote Control: $(remote_control_label)"
         if settings_kept; then
-            echo "5) Boot on startup: $(boot_mode_label)"
+            echo "6) Boot on startup: $(boot_mode_label)"
         fi
         echo "q) Back"
         echo "=============================="
@@ -297,7 +327,8 @@ setup_vpinos_submenu() {
             2) gpu_driver_submenu ;;
             3) action_vpinos_config ;;
             4) action_network ;;
-            5) if settings_kept; then boot_mode_submenu; else invalid; fi ;;
+            5) remote_control_submenu ;;
+            6) if settings_kept; then boot_mode_submenu; else invalid; fi ;;
             q|Q) return ;;
             *) invalid ;;
         esac

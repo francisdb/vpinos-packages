@@ -202,6 +202,14 @@ EOF
             systemctl daemon-reload || true
         fi
 
+        # VPinOS Remote, if it's on, runs the new vpinos-remote now
+        # rather than the old one until the next boot. try-restart: never
+        # starts it when it's off (dh_installsystemd --no-start leaves it
+        # alone, see debian/rules).
+        if [ -d /run/systemd/system ]; then
+            systemctl try-restart vpinos-remote.service || true
+        fi
+
         # Apply 70-vpinos-usb-open.rules to boards that are already
         # plugged in. Skipped in the image build's chroot (no running
         # udev).

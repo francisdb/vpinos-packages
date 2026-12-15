@@ -16,11 +16,15 @@ override_dh_auto_install:
 # one-line change if they ever go back to download-on-boot.
 # vpinos-persistence.service only does anything on a live boot with
 # "save settings to USB" picked (see its own comment).
+# vpinos-remote.service (VPinOS Remote, the phone remote) is off until
+# Setup/Configuration > VPinOS > Remote Control turns it on; the postinst
+# restarts it on upgrade if it's running.
 override_dh_installsystemd:
 	dh_installsystemd --no-start vpinos-hosts.service
 	dh_installsystemd --no-start vpinos-persistence.service
 	dh_installsystemd --no-start vpinos-console-rotation.service
 	dh_installsystemd --no-enable --no-start vpinos-fetch-tables.service
+	dh_installsystemd --no-enable --no-start vpinos-remote.service
 
 # Modes don't depend on the build host's checkout. sudo silently
 # ignores a sudoers.d file that isn't exactly 0440; the root helpers are

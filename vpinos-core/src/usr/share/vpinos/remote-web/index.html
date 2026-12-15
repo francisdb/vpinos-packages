@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<title>VPinOS Remote</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon.svg">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header id="top">
+  <span id="dot" class="dot" title="Connection"></span>
+  <div class="title">
+    <strong>VPinOS Remote</strong>
+    <span id="host"></span>
+  </div>
+  <button id="power-open" class="icon-btn" aria-label="Shutdown or reboot">⏻</button>
+</header>
+
+<div id="offline" class="bar" hidden>Can't reach the cabinet. Reconnecting…</div>
+
+<main id="main">
+  <nav id="path" aria-label="Where you are" hidden></nav>
+  <p id="info" hidden></p>
+  <ul id="items" role="listbox" aria-label="Menu" hidden></ul>
+  <p id="help" hidden></p>
+
+  <section id="connecting" class="card">
+    <div class="spinner"></div>
+    <p>Connecting to the cabinet…</p>
+  </section>
+
+  <section id="running" class="card" hidden>
+    <h2><span class="card-icon">▶</span> <span id="running-name"></span></h2>
+    <p>is running on the cabinet. The menu comes back here when it's closed.</p>
+    <p id="update-warning" class="warning" hidden>Updating: don't turn the cabinet off until it says it's finished.</p>
+  </section>
+
+  <section id="nomenu" class="card" hidden>
+    <h2><span class="card-icon">☰</span> The menu isn't on the screen</h2>
+    <p>It may still be starting, a program may have started at boot, or the cabinet is at a command prompt or the text-only menu.</p>
+  </section>
+
+  <section id="keys" hidden>
+    <p class="muted keys-hint">The buttons below press real keys on the cabinet. Watch its screen.</p>
+    <div class="keyrow">
+      <button class="k" data-k="esc">Esc</button>
+      <button class="k" data-k="tab">Tab</button>
+      <button class="k" data-k="space">Space</button>
+      <button class="k" data-k="backspace">⌫</button>
+    </div>
+    <div class="keyrow">
+      <button class="k" data-t="y">Y</button>
+      <button class="k" data-t="n">N</button>
+      <button class="k" data-t="q">Q</button>
+      <button class="k" data-k="pageup">PgUp</button>
+      <button class="k" data-k="pagedown">PgDn</button>
+    </div>
+    <form id="type" autocomplete="off">
+      <input id="type-text" type="text" maxlength="256" placeholder="Type text…" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="send">
+      <button id="type-send" type="submit">Send</button>
+      <label class="check"><input id="type-enter" type="checkbox" checked> then press Enter</label>
+    </form>
+    <p id="keys-error" class="warning" hidden></p>
+  </section>
+
+  <section id="nokeyboard" class="card" hidden>
+    <p class="muted">This cabinet has no virtual keyboard, so only Shutdown and Reboot work until the menu is back (<code>journalctl -u vpinos-remote</code> says why).</p>
+  </section>
+</main>
+
+<footer id="pad" class="disabled" aria-label="Remote buttons">
+  <!-- data-key: the menu's own keys; data-raw: the real key in keys mode -->
+  <button class="pad up" data-key="up" data-raw="up" aria-label="Up">▲</button>
+  <button class="pad back" data-key="back" data-raw="left" aria-label="Back">◀<small id="back-label">Back</small></button>
+  <button class="pad ok" data-key="select" data-raw="enter" aria-label="OK">OK</button>
+  <button class="pad fwd" data-key="select" data-raw="right" aria-label="Right">▶</button>
+  <button class="pad down" data-key="down" data-raw="down" aria-label="Down">▼</button>
+</footer>
+
+<div id="dialog" class="overlay" hidden>
+  <div class="sheet" role="dialog" aria-modal="true">
+    <div id="dialog-spinner" class="spinner" hidden></div>
+    <p id="dialog-text"></p>
+    <div id="dialog-buttons" class="buttons"></div>
+  </div>
+</div>
+
+<div id="power" class="overlay" hidden>
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="power-title">
+    <h2 id="power-title">Power</h2>
+    <p id="power-warning" class="warning" hidden></p>
+    <p class="muted">Press and hold.</p>
+    <button class="hold" data-power="reboot"><span class="fill"></span><span class="label">⟳ Reboot</span></button>
+    <button class="hold danger" data-power="shutdown"><span class="fill"></span><span class="label">⏻ Shut down</span></button>
+    <button id="power-cancel" class="plain">Cancel</button>
+  </div>
+</div>
+
+<div id="down" class="overlay solid" hidden>
+  <div class="sheet">
+    <div class="spinner"></div>
+    <h2 id="down-text"></h2>
+    <p class="muted">You can close this page.</p>
+  </div>
+</div>
+
+<div id="toast" role="status" hidden></div>
+
+<script src="app.js"></script>
+</body>
+</html>

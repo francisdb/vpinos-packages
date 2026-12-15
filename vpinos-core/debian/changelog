@@ -1,3 +1,25 @@
+vpinos-core (1.1.52) trixie; urgency=medium
+
+  * VPinOS Remote: use a phone as a remote for the cabinet. Turn it on in
+    Setup/Configuration > VPinOS > Remote Control, then open
+    http://<cabinet address>:7777 on a phone on the same network (the
+    screen shows the address). It starts at every boot until it's turned
+    off. There's no password: anyone on the network can use it.
+  * The page shows the menu as it is on the cabinet's screen: tap an item,
+    or use the arrow/OK/Back pad. The menu's Yes/No questions and messages
+    show on the phone.
+  * When something else has the screen (an update waiting for Enter,
+    Network Settings, a y/N question, the shell, a table or VPinFE), the
+    pad and a row of keys press real keys on the cabinet, and a text box
+    types text such as a Wi-Fi password. Watch the cabinet's screen while
+    you do. Typed text assumes a US keyboard layout.
+  * Shutdown and Reboot are under the power button on the page (press and
+    hold), and work at any time. During an update the page warns first.
+  * Boot on startup is now item 6 in Setup/Configuration > VPinOS (Remote
+    Control is 5).
+
+ -- Superhac <superhac007@gmail.com>  Tue, 15 Dec 2026 11:14:28 -0600
+
 vpinos-core (1.1.51) trixie; urgency=medium
 
   * VPinOS Configuration: the REFRESH RATE column has a new first choice,

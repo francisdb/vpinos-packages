@@ -20,11 +20,15 @@ notifications.
 """
 
 import asyncio
+import concurrent.futures
 import glob
+import json
 import os
 import re
+import socket
 import subprocess
 import sys
+import threading
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Callable, Optional
@@ -50,6 +54,12 @@ LOGO = os.environ.get(
     os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", "share", "vpinos", "logo.ans"),
 )
 MENU_LOG = "/var/log/vpinos-menu.log"
+# VPinOS Remote (vpinos-remote, the phone remote) talks to this menu
+# over a socket in the user's runtime dir, see RemoteSocket. The fixed
+# /run/user/<uid>, not $XDG_RUNTIME_DIR: vpinos-remote is a system
+# service and has no session to take it from.
+REMOTE_PORT = 7777
+REMOTE_SOCKET = f"/run/user/{os.getuid()}/vpinos-menu.sock"
 SSH_TESTING_CONF = "/etc/ssh/sshd_config.d/99-vpinos-live-testing.conf"
 
 # The logo was drawn for the console's own 16 colours, so map them the
@@ -129,6 +139,22 @@ def console_rotation() -> str:
 
 def ssh_password_auth() -> str:
     return "on" if os.path.exists(SSH_TESTING_CONF) else "off"
+
+
+def remote_control() -> str:
+    """VPinOS Remote's state, on or off (vpinos-remote-control.sh status)."""
+    value = output("/usr/libexec/vpinos/vpinos-remote-control.sh", "status")
+    return value if value in ("on", "off") else "off"
+
+
+def remote_control_addresses() -> list[str]:
+    """Where a phone opens the remote: http://<ip>:7777 for every IPv4
+    address that isn't loopback (the actions' remote_control_addresses)."""
+    return [
+        f"http://{ip}:{REMOTE_PORT}"
+        for ip in output("hostname", "-I").split()
+        if re.fullmatch(r"\d+(\.\d+){3}", ip) and not ip.startswith("127.")
+    ]
 
 
 @dataclass
@@ -390,6 +416,7 @@ class MenuScreen(Screen):
         super().__init__()
         self.path = path + (self.title_text,)
         self.current: list[Optional[Item]] = []
+        self.info_shown = ""
 
     def compose(self) -> ComposeResult:
         with Center(id="logo-row"):
@@ -428,6 +455,7 @@ class MenuScreen(Screen):
             else:
                 menu.add_option(Option(self.prompt(item), id=item.option_id))
         info = self.info()
+        self.info_shown = info  # for the remote (RemoteSocket)
         info_widget = self.query_one("#info", Static)
         # Plain text, not markup: plugin catalog text has "[Plugin.QR]"
         # in it, which Textual would try to read as a style.
@@ -471,7 +499,16 @@ class MenuScreen(Screen):
     def select(self, event: OptionList.OptionSelected) -> None:
         item = self.item_with_id(event.option_id or "")
         if item:
-            item.run()
+            self.activate(item)
+
+    def activate(self, item: Item) -> None:
+        """Runs an item, keeping its name for the remote to show while
+        the action it starts runs (VpinosMenu.running)."""
+        self.app.selected = self.activity_name(item)
+        item.run()
+
+    def activity_name(self, item: Item) -> str:
+        return item.label
 
     def on_key(self, event) -> None:
         """Number and letter shortcuts, as in the classic menu."""
@@ -481,7 +518,7 @@ class MenuScreen(Screen):
             event.stop()
             menu = self.query_one("#menu", OptionList)
             menu.highlighted = menu.get_option_index(item.option_id)
-            item.run()
+            self.activate(item)
 
     def action_back(self) -> None:
         if len(self.app.screen_stack) > 2:
@@ -731,9 +768,11 @@ class SetupVpinosScreen(MenuScreen):
                  help="Screens, refresh rates, table rotation, VPinball and VPinFE options."),
             Item("4", "Network Settings", self.terminal("network"),
                  help="Wired and Wi-Fi connections, and the hostname."),
+            Item("5", "Remote Control", self.open(RemoteControlScreen), value=remote_control(),
+                 help=f"Use a phone as a remote for this menu (a web page on port {REMOTE_PORT})."),
         ]
         if settings_kept():
-            items.append(Item("5", "Boot on startup", self.open(BootModeScreen), value=boot_mode_label(),
+            items.append(Item("6", "Boot on startup", self.open(BootModeScreen), value=boot_mode_label(),
                               help="What starts when the cabinet is switched on."))
         return items + [SEPARATOR, self.back_item()]
 
@@ -865,6 +904,10 @@ class MonitorPickScreen(MenuScreen):
         self.monitors = monitors
         self.table = saved_table()
 
+    def activity_name(self, item: Item) -> str:
+        # The items are screens; what runs is the program.
+        return self.program
+
     def default(self) -> str:
         """The saved Table, else the screen with the most pixels."""
         names = [m.name for m in self.monitors]
@@ -919,6 +962,29 @@ class ConsoleRotationScreen(ChoiceScreen):
 
     def current_value(self) -> str:
         return console_rotation()
+
+
+class RemoteControlScreen(ChoiceScreen):
+    """VPinOS Remote, the phone remote (vpinos-remote). While it's on,
+    shows the address to open on the phone."""
+
+    title_text = "Remote Control"
+    setter = "set-remote-control"
+    choices = [
+        ("on", "On", f"Start the remote now and at every boot. Open http://<cabinet address>:{REMOTE_PORT} on a phone on the same network."),
+        ("off", "Off", "No remote (the default)."),
+    ]
+
+    def current_value(self) -> str:
+        return remote_control()
+
+    def info(self) -> str:
+        if self.current_value() != "on":
+            return "A phone on the same network can work this menu, and shut down or reboot the cabinet. No password: anyone on the network can use it."
+        addresses = remote_control_addresses()
+        if not addresses:
+            return "On. No network connection yet."
+        return "On. Open on your phone: " + "  ".join(addresses)
 
 
 class GpuDriverScreen(ChoiceScreen):
@@ -1208,6 +1274,125 @@ class VrSetupScreen(MenuScreen):
 
 # --- The app ---------------------------------------------------------------
 
+# --- VPinOS Remote -------------------------------------------------------------
+
+class RemoteSocket:
+    """The menu's side of VPinOS Remote (vpinos-remote, the phone remote):
+    a Unix socket in the user's runtime dir that vpinos-remote asks what
+    the menu shows, and sends keys through. One JSON request a
+    connection, one JSON reply, each a line:
+
+      {"cmd": "state"}                         what's on screen
+      {"cmd": "key", "key": "up|down|select|back"}
+      {"cmd": "select", "id": "<option id>"}   run that item
+      {"cmd": "answer", "yes": true|false}     the open dialog
+
+    Every reply is the state (VpinosMenu.remote_state). Only the console
+    menu opens it, never one run over SSH, so there's one menu to drive.
+
+    The requests are answered on the menu's own event loop
+    (call_soon_threadsafe), so a remote press is the same as a key on the
+    cabinet. While an action runs in
+    the terminal (a table, VPinFE, nmtui) that loop is blocked in
+    run_action_in_terminal: the reply then just names what's running,
+    from VpinosMenu.running, without touching the loop. A request that
+    gets queued anyway (the action started a moment after the check) is
+    cancelled after 2s, so a press doesn't fire when the program ends."""
+
+    def __init__(self, app: "VpinosMenu") -> None:
+        self.app = app
+        self.loop: Optional[asyncio.AbstractEventLoop] = None
+        self.sock: Optional[socket.socket] = None
+
+    def start(self, loop: asyncio.AbstractEventLoop) -> None:
+        self.loop = loop
+        try:
+            os.unlink(REMOTE_SOCKET)  # left by a menu that ended without closing it
+        except FileNotFoundError:
+            pass
+        except OSError as e:
+            log(f"remote: can't remove the old {REMOTE_SOCKET}: {e}")
+            return
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        umask = os.umask(0o177)  # the socket is the menu user's only
+        try:
+            sock.bind(REMOTE_SOCKET)
+            sock.listen(8)
+        except OSError as e:
+            log(f"remote: can't open {REMOTE_SOCKET}: {e}")
+            sock.close()
+            return
+        finally:
+            os.umask(umask)
+        self.sock = sock
+        threading.Thread(target=self.serve, daemon=True).start()
+
+    def close(self) -> None:
+        if self.sock:
+            self.sock.close()
+            self.sock = None
+            try:
+                os.unlink(REMOTE_SOCKET)
+            except OSError:
+                pass
+
+    def serve(self) -> None:
+        while self.sock:
+            try:
+                conn, _ = self.sock.accept()
+            except OSError:
+                return
+            threading.Thread(target=self.handle, args=(conn,), daemon=True).start()
+
+    def handle(self, conn: socket.socket) -> None:
+        with conn:
+            conn.settimeout(3)
+            try:
+                data = b""
+                while not data.endswith(b"\n") and len(data) < 4096:
+                    chunk = conn.recv(4096)
+                    if not chunk:
+                        break
+                    data += chunk
+                request = json.loads(data or b"{}")
+                if not isinstance(request, dict):
+                    raise ValueError("not a JSON object")
+                reply = self.answer(request)
+            except (OSError, ValueError) as e:
+                reply = {"error": str(e)}
+            try:
+                conn.sendall(json.dumps(reply).encode() + b"\n")
+            except OSError:
+                pass
+
+    def answer(self, request: dict) -> dict:
+        running = self.app.running
+        if running or self.loop is None:
+            return {"menu": True, "running": running or "…"}
+        # A plain callback, not a coroutine: one that's cancelled before
+        # it runs then just doesn't run, and leaves no "never awaited"
+        # warning to be printed on the console.
+        future: concurrent.futures.Future = concurrent.futures.Future()
+
+        def on_loop() -> None:
+            if not future.set_running_or_notify_cancel():
+                return  # cancelled: the 2s ran out while the loop was blocked
+            try:
+                future.set_result(self.app.remote_request(request))
+            except Exception as e:
+                future.set_exception(e)
+
+        try:
+            self.loop.call_soon_threadsafe(on_loop)
+            return future.result(timeout=2)
+        except TimeoutError:
+            future.cancel()
+            return {"menu": True, "running": self.app.running or "…"}
+        except Exception as e:  # the menu is ending (loop closed), or a bug
+            log(f"remote: {request!r} failed: {e!r}")
+            return {"error": str(e)}
+
+
 class VpinosMenu(App):
     CSS = """
     Screen {
@@ -1309,22 +1494,132 @@ class VpinosMenu(App):
     def __init__(self) -> None:
         super().__init__()
         self.ansi_theme_dark = XTERM_COLOURS
+        # For VPinOS Remote: the last item selected, what's running in
+        # the terminal now (None when the menu is up), the last
+        # notification.
+        self.selected = ""
+        self.running: Optional[str] = None
+        self.toast: Optional[dict] = None
+        self.remote = RemoteSocket(self)
 
     def on_mount(self) -> None:
         self.push_screen(MainScreen())
+        if not os.environ.get("SSH_CONNECTION"):
+            self.remote.start(asyncio.get_running_loop())
+
+    def notify(self, message: str, **kwargs) -> None:
+        """Also kept for the remote, which shows it on the phone."""
+        n = self.toast["n"] + 1 if self.toast else 1
+        self.toast = {"n": n, "text": message}
+        super().notify(message, **kwargs)
+
+    # VPinOS Remote's requests (RemoteSocket), on the event loop.
+
+    def remote_request(self, request: dict) -> dict:
+        cmd = request.get("cmd")
+        # Later, not now: a selected item may start an action in the
+        # terminal, which blocks this loop until it ends, and this reply
+        # has to go out first.
+        if cmd == "key":
+            self.call_later(self.remote_key, str(request.get("key", "")))
+        elif cmd == "select":
+            self.call_later(self.remote_select, str(request.get("id", "")))
+        elif cmd == "answer":
+            self.call_later(self.remote_answer, bool(request.get("yes")))
+        elif cmd != "state":
+            return {"error": f"unknown command {cmd!r}"}
+        return self.remote_state()
+
+    def remote_key(self, key: str) -> None:
+        screen = self.screen
+        if isinstance(screen, ConfirmScreen):
+            if key in ("up", "down", "left", "right"):
+                yes = screen.query_one("#yes", Button)
+                (screen.query_one("#no", Button) if yes.has_focus else yes).focus()
+            elif key == "select":
+                screen.dismiss(isinstance(self.focused, Button) and self.focused.id == "yes")
+            elif key == "back":
+                screen.dismiss(False)
+        elif isinstance(screen, MessageScreen):
+            if key in ("select", "back"):
+                screen.dismiss()
+        elif isinstance(screen, MenuScreen):
+            menu = screen.query_one("#menu", OptionList)
+            if key == "up":
+                menu.action_cursor_up()
+            elif key == "down":
+                menu.action_cursor_down()
+            elif key == "select":
+                menu.action_select()
+            elif key == "back":
+                screen.action_back()
+
+    def remote_select(self, option_id: str) -> None:
+        screen = self.screen
+        if isinstance(screen, MenuScreen):
+            item = screen.item_with_id(option_id)
+            if item:
+                screen.query_one("#menu", OptionList).highlighted = \
+                    screen.query_one("#menu", OptionList).get_option_index(item.option_id)
+                screen.activate(item)
+
+    def remote_answer(self, yes: bool) -> None:
+        screen = self.screen
+        if isinstance(screen, ConfirmScreen):
+            screen.dismiss(yes)
+        elif isinstance(screen, MessageScreen):
+            screen.dismiss()
+
+    def remote_state(self) -> dict:
+        state: dict = {"menu": True, "running": None, "toast": self.toast,
+                       "path": [], "info": "", "items": [], "highlighted": None,
+                       "help": "", "dialog": None}
+        top = self.screen
+        if isinstance(top, ConfirmScreen):
+            focus = "yes" if isinstance(self.focused, Button) and self.focused.id == "yes" else "no"
+            state["dialog"] = {"type": "confirm", "text": top.question, "focus": focus}
+        elif isinstance(top, MessageScreen):
+            state["dialog"] = {"type": "message", "text": top.message}
+        elif isinstance(top, BusyScreen):
+            state["dialog"] = {"type": "busy", "text": top.message}
+        # The menu under any dialog.
+        screen = next((s for s in reversed(self.screen_stack) if isinstance(s, MenuScreen)), None)
+        if screen is None or not screen.is_mounted:
+            return state
+        menu = screen.query_one("#menu", OptionList)
+        highlighted = None
+        if menu.highlighted is not None and menu.highlighted < menu.option_count:
+            highlighted = menu.get_option_at_index(menu.highlighted).id
+        items = []
+        for item in screen.current:
+            if item is SEPARATOR:
+                items.append({"sep": True})
+            else:
+                items.append({"id": item.option_id, "key": item.key, "label": item.label,
+                              "value": item.value, "marked": item.marked})
+                if item.option_id == highlighted:
+                    state["help"] = item.help
+        state.update(path=list(screen.path), info=screen.info_shown, items=items,
+                     highlighted=highlighted)
+        return state
 
     def run_action_in_terminal(self, action: tuple[str, ...], restart: bool = False) -> None:
         """Runs a vpinos-menu-actions action in the real terminal, with
         this menu suspended -- Hyprland launches, apt and nmtui need the
         terminal to themselves."""
-        with self.suspend():
-            sys.stdout.write("\033[H\033[2J")
-            sys.stdout.flush()
-            try:
-                subprocess.run([ACTIONS, *action])
-            except OSError as e:
-                print(f"vpinos-menu: can't run {ACTIONS}: {e}")
-                input("Press Enter to continue...")
+        # The remote shows this instead of the menu until it's back.
+        self.running = self.selected or action[0]
+        try:
+            with self.suspend():
+                sys.stdout.write("\033[H\033[2J")
+                sys.stdout.flush()
+                try:
+                    subprocess.run([ACTIONS, *action])
+                except OSError as e:
+                    print(f"vpinos-menu: can't run {ACTIONS}: {e}")
+                    input("Press Enter to continue...")
+        finally:
+            self.running = None
         if restart:
             # The update may have replaced this menu (vpinos-core): start
             # the new one rather than keep running the old code.
@@ -1351,7 +1646,11 @@ class VpinosMenu(App):
 
 
 def main() -> None:
-    result = VpinosMenu().run()
+    app = VpinosMenu()
+    try:
+        result = app.run()
+    finally:
+        app.remote.close()
     if result == "restart":
         os.execv("/usr/bin/vpinos-menu", ["vpinos-menu"])
 

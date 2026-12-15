@@ -577,6 +577,44 @@ action_set_boot_mode() {
     echo "$msg"
 }
 
+# VPinOS Remote (vpinos-remote.service): a web page on port 7777 that
+# works as a remote for this menu from a phone. Turned on and off through
+# vpinos-remote-control.sh (sudo'd: it enables and starts a system unit).
+# Exit 3 (refused) if that fails, like the other setters.
+action_set_remote_control() {
+    case "$1" in
+        on | off) ;;
+        *) echo "usage: set-remote-control on|off" >&2; return 2 ;;
+    esac
+    if ! sudo -n /usr/libexec/vpinos/vpinos-remote-control.sh "$1" >/dev/null 2>&1; then
+        log "couldn't turn remote-control $1"
+        echo "Couldn't turn Remote Control $1. No change made."
+        return 3
+    fi
+    log "remote-control set to $1"
+    if [ "$1" = on ]; then
+        addrs=$(remote_control_addresses)
+        if [ -n "$addrs" ]; then
+            echo "Remote Control is on. On your phone, open $addrs"
+        else
+            echo "Remote Control is on. No network connection yet: once there is one, open http://<cabinet address>:7777 on your phone."
+        fi
+    else
+        echo "Remote Control is off."
+    fi
+}
+
+remote_control_label() {
+    /usr/libexec/vpinos/vpinos-remote-control.sh status 2>/dev/null || echo off
+}
+
+# The addresses a phone can open the remote at: one http://<ip>:7777 per
+# IPv4 address that isn't loopback, wired and Wi-Fi alike.
+remote_control_addresses() {
+    hostname -I 2>/dev/null | tr ' ' '\n' | grep -E '^[0-9]+(\.[0-9]+){3}$' |
+        grep -v '^127\.' | sed 's|.*|http://&:7777|' | paste -sd ' ' -
+}
+
 # --- Testing -----------------------------------------------------------
 
 action_example_table() {

@@ -126,3 +126,11 @@
 # only touches the partition vpinos-persistence.service set up, same
 # narrow-scope reasoning as every other rule above.
 %sudo ALL=(ALL) NOPASSWD: /usr/libexec/vpinos/vpinos-persistence.sh reset
+
+# vpinos-menu's Setup/Configuration > VPinOS > "Remote Control" option --
+# enabling/disabling and starting/stopping vpinos-remote.service needs
+# root. Scoped to this one script with exactly these two arguments, so it
+# can only turn that one unit on or off, same narrow-scope reasoning as
+# every other rule above.
+%sudo ALL=(ALL) NOPASSWD: /usr/libexec/vpinos/vpinos-remote-control.sh on
+%sudo ALL=(ALL) NOPASSWD: /usr/libexec/vpinos/vpinos-remote-control.sh off

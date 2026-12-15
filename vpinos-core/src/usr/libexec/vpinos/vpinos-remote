@@ -1,0 +1,415 @@
+#!/usr/bin/python3
+"""VPinOS Remote: a web page on port 7777 that works as a remote for the
+console menu from a phone, and shuts down or reboots the cabinet.
+
+Run by vpinos-remote.service as vpinos, the menu's own user, once
+Setup/Configuration > VPinOS > Remote Control turns it on. Open to the
+whole network, with no password, by design: it's a remote for a cabinet
+on a home network. The one guard is against other web pages: every POST
+needs the X-VPinOS-Remote header, which a page from another site can't
+send without a CORS preflight this server never answers. So a link or a
+form on some web page can't reboot the cabinet; a person on the network
+can.
+
+The menu side is RemoteSocket in vpinos_menu.py: a Unix socket in
+/run/user/<uid>/ that this server asks for what's on screen and sends
+keys through. The page is /usr/share/vpinos/remote-web/, plain
+HTML/CSS/JS with nothing from the internet, like vpinos-config's.
+
+  GET  /                  the page
+  GET  /api/state         what the menu shows (JSON)
+  GET  /api/events        the same, as Server-Sent Events, on each change
+  POST /api/key           {"key": "up|down|select|back"}
+  POST /api/select        {"id": "<option id>"}
+  POST /api/answer        {"yes": true|false}
+  POST /api/power         {"action": "shutdown|reboot"}
+
+  POST /api/keyboard      {"key": "<name>"} or {"text": "...", "enter": true}
+
+Shutdown and Reboot don't go through the menu: they work while a table
+runs, from the classic menu, or with no menu at all. They use the same
+scoped sudo rules as the menu's own (/etc/sudoers.d/vpinos-core).
+
+/api/keyboard is a virtual keyboard (uinput): real key presses, which go
+to whatever has the screen -- the console while the menu runs something
+there (apt and its "Press Enter", nmtui, the y/N questions, the classic
+menu, the shell), or Hyprland and the program in it (VPX, VPinFE). The
+page uses it whenever it can't show the menu itself. /dev/uinput is
+root-only, so the service starts as root, opens it, and then runs as
+vpinos with only that open file (drop_privileges): nothing else gets to
+send keys, and nothing changes on the device.
+
+Stdlib only (http.server, and the uinput ioctls by hand), like
+vpinos-config.
+"""
+
+import fcntl
+import json
+import os
+import pwd
+import socket
+import struct
+import subprocess
+import sys
+import threading
+import time
+from datetime import datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlsplit
+
+PORT = 7777
+USER = "vpinos"
+WEB = os.environ.get("VPINOS_REMOTE_WEB", "/usr/share/vpinos/remote-web")
+MENU_SOCKET = f"/run/user/{os.getuid()}/vpinos-menu.sock"
+MENU_LOG = "/var/log/vpinos-menu.log"
+POLL_SECONDS = 0.25
+HEARTBEAT_SECONDS = 15
+KEYS = {"up", "down", "select", "back"}
+POWER = {"shutdown": "poweroff", "reboot": "reboot"}
+
+# The only files served, by URL.
+FILES = {
+    "/": ("index.html", "text/html; charset=utf-8"),
+    "/index.html": ("index.html", "text/html; charset=utf-8"),
+    "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+    "/style.css": ("style.css", "text/css; charset=utf-8"),
+    "/manifest.json": ("manifest.json", "application/manifest+json"),
+    "/icon.svg": ("icon.svg", "image/svg+xml"),
+}
+
+# --- The virtual keyboard (uinput) -------------------------------------------
+
+# linux/input-event-codes.h
+EV_SYN, EV_KEY, SYN_REPORT = 0, 1, 0
+KEY_LEFTSHIFT = 42
+# The keys the page sends by name.
+NAMED_KEYS = {
+    "esc": 1, "backspace": 14, "tab": 15, "enter": 28, "space": 57,
+    "up": 103, "down": 108, "left": 105, "right": 106,
+    "home": 102, "end": 107, "pageup": 104, "pagedown": 109, "delete": 111,
+    "f1": 59, "f2": 60, "f3": 61, "f4": 62, "f5": 63, "f6": 64,
+    "f7": 65, "f8": 66, "f9": 67, "f10": 68, "f11": 87, "f12": 88,
+}
+# Typed text, as key codes on a US layout: (code, shift). Whatever
+# layout the console or Hyprland has turns the codes back into
+# characters, so on another layout the symbols can come out different.
+_ROWS = [("1234567890-=", 2), ("qwertyuiop[]", 16), ("asdfghjkl;'`", 30), ("\\zxcvbnm,./", 43)]
+_SHIFTED = [('!@#$%^&*()_+', 2), ("QWERTYUIOP{}", 16), ('ASDFGHJKL:"~', 30), ("|ZXCVBNM<>?", 43)]
+CHARS: dict[str, tuple[int, bool]] = {" ": (57, False), "\t": (15, False)}
+for row, first in _ROWS:
+    for i, ch in enumerate(row):
+        CHARS[ch] = (first + i, False)
+for row, first in _SHIFTED:
+    for i, ch in enumerate(row):
+        CHARS[ch] = (first + i, True)
+MAX_TEXT = 256
+
+# linux/uinput.h: _IOW('U', nr, size) and _IO('U', nr)
+UI_SET_EVBIT = 0x40045564
+UI_SET_KEYBIT = 0x40045565
+UI_DEV_SETUP = 0x405C5503  # struct uinput_setup, 92 bytes
+UI_DEV_CREATE = 0x5501
+BUS_VIRTUAL = 0x06
+
+
+class Keyboard:
+    """A keyboard that only this server types on. Created once and kept:
+    the console and Hyprland pick up a new keyboard when it appears, so
+    one made per press could miss the first keys."""
+
+    def __init__(self, fd: int) -> None:
+        self.fd = fd
+        self.lock = threading.Lock()
+
+    @classmethod
+    def create(cls, path: str = "/dev/uinput") -> "Keyboard":
+        fd = os.open(path, os.O_WRONLY | os.O_NONBLOCK | os.O_CLOEXEC)
+        try:
+            fcntl.ioctl(fd, UI_SET_EVBIT, EV_KEY)
+            # Every ordinary key, so udev and the console see a keyboard
+            # (they look for the first row of keys), not just a few buttons.
+            for code in range(1, 249):
+                fcntl.ioctl(fd, UI_SET_KEYBIT, code)
+            setup = struct.pack("HHHH80sI", BUS_VIRTUAL, 0x1209, 0x7777, 1,
+                                b"VPinOS Remote keyboard", 0)
+            fcntl.ioctl(fd, UI_DEV_SETUP, setup)
+            fcntl.ioctl(fd, UI_DEV_CREATE)
+        except OSError:
+            os.close(fd)
+            raise
+        return cls(fd)
+
+    def emit(self, type_: int, code: int, value: int) -> None:
+        # struct input_event: a timeval (the kernel fills it in), type,
+        # code, value -- 24 bytes on amd64 and arm64.
+        os.write(self.fd, struct.pack("@llHHi", 0, 0, type_, code, value))
+
+    def tap(self, code: int, shift: bool = False) -> None:
+        if shift:
+            self.emit(EV_KEY, KEY_LEFTSHIFT, 1)
+        self.emit(EV_KEY, code, 1)
+        self.emit(EV_SYN, SYN_REPORT, 0)
+        self.emit(EV_KEY, code, 0)
+        if shift:
+            self.emit(EV_KEY, KEY_LEFTSHIFT, 0)
+        self.emit(EV_SYN, SYN_REPORT, 0)
+        # Some programs read slower than this writes: a short gap keeps
+        # typed text in order and complete.
+        time.sleep(0.008)
+
+    def press(self, name: str) -> None:
+        with self.lock:
+            self.tap(NAMED_KEYS[name])
+
+    def type(self, text: str, enter: bool = False) -> None:
+        with self.lock:
+            for ch in text:
+                self.tap(*CHARS[ch])
+            if enter:
+                self.tap(NAMED_KEYS["enter"])
+
+
+keyboard: Keyboard | None = None
+
+
+def drop_privileges(user: str) -> None:
+    """From root to the menu's user, groups included (sudo checks them
+    for the Shutdown/Reboot rules). Files already open stay open."""
+    entry = pwd.getpwnam(user)
+    os.setgroups([])
+    os.initgroups(user, entry.pw_gid)
+    os.setgid(entry.pw_gid)
+    os.setuid(entry.pw_uid)
+    os.environ.update(HOME=entry.pw_dir, USER=user, LOGNAME=user)
+    os.chdir(entry.pw_dir)
+
+
+# Set once Shutdown or Reboot is under way: the page shows it instead of
+# a menu that's about to go.
+going_down: str = ""
+
+
+def log(message: str) -> None:
+    """To the journal, and to the menu's log next to what the menu logs."""
+    print(message, flush=True)
+    try:
+        with open(MENU_LOG, "a") as f:
+            f.write(f"{datetime.now().astimezone().isoformat(timespec='seconds')}: remote: {message}\n")
+    except OSError:
+        pass
+
+
+def ask_menu(request: dict) -> dict:
+    """One request to the menu's socket. {"menu": false} when no menu
+    is listening: it hasn't started yet, a boot-on-startup program runs
+    before it, someone quit to the shell, or it's the classic menu."""
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+            s.settimeout(4)
+            s.connect(MENU_SOCKET)
+            s.sendall(json.dumps(request).encode() + b"\n")
+            data = b""
+            while not data.endswith(b"\n"):
+                chunk = s.recv(65536)
+                if not chunk:
+                    break
+                data += chunk
+        reply = json.loads(data)
+        if not isinstance(reply, dict):
+            raise ValueError("not a JSON object")
+    except (OSError, ValueError):
+        reply = {"menu": False}
+    return reply
+
+
+def state(request: dict | None = None) -> dict:
+    reply = ask_menu(request or {"cmd": "state"})
+    reply["host"] = socket.gethostname()
+    reply["going_down"] = going_down
+    reply["keyboard"] = keyboard is not None
+    return reply
+
+
+def power(action: str) -> None:
+    """After the reply has gone out, so the page knows it worked."""
+    time.sleep(0.5)
+    result = subprocess.run(["sudo", "-n", "/usr/bin/systemctl", POWER[action]],
+                            capture_output=True, text=True)
+    if result.returncode != 0:
+        global going_down
+        going_down = ""
+        log(f"{action} failed (exit {result.returncode}): {result.stderr.strip()}")
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "vpinos-remote"
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, format: str, *args) -> None:
+        pass  # one line per D-pad press would bury the journal
+
+    def send_body(self, code: int, body: bytes, content_type: str) -> None:
+        self.send_response(code)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def send_json(self, data: dict, code: int = 200) -> None:
+        self.send_body(code, json.dumps(data).encode(), "application/json")
+
+    def do_GET(self) -> None:
+        path = urlsplit(self.path).path
+        if path == "/api/state":
+            self.send_json(state())
+        elif path == "/api/events":
+            self.events()
+        elif path in FILES:
+            name, content_type = FILES[path]
+            try:
+                with open(os.path.join(WEB, name), "rb") as f:
+                    body = f.read()
+            except OSError:
+                self.send_json({"error": "not found"}, 404)
+                return
+            self.send_body(200, body, content_type)
+        else:
+            self.send_json({"error": "not found"}, 404)
+
+    def events(self) -> None:
+        """The state whenever it changes, plus a comment line now and then
+        so a dropped connection shows up on both ends. The first state
+        is ready before the headers go out, so the page has something to
+        draw as soon as it's connected."""
+        first = json.dumps(state())
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.close_connection = True
+        last = None
+        quiet_since = time.monotonic()
+        try:
+            while True:
+                current = first if last is None else json.dumps(state())
+                if current != last:
+                    self.wfile.write(f"data: {current}\n\n".encode())
+                    self.wfile.flush()
+                    last = current
+                    quiet_since = time.monotonic()
+                elif time.monotonic() - quiet_since > HEARTBEAT_SECONDS:
+                    self.wfile.write(b": still here\n\n")
+                    self.wfile.flush()
+                    quiet_since = time.monotonic()
+                time.sleep(POLL_SECONDS)
+        except OSError:
+            pass  # the phone went away
+
+    def do_POST(self) -> None:
+        global going_down
+        path = urlsplit(self.path).path
+        if self.headers.get("X-VPinOS-Remote") != "1":
+            self.send_json({"error": "missing X-VPinOS-Remote header"}, 403)
+            return
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+            if length > 4096:
+                raise ValueError("too long")
+            body = json.loads(self.rfile.read(length) or b"{}")
+            if not isinstance(body, dict):
+                raise ValueError("not a JSON object")
+        except ValueError as e:
+            self.send_json({"error": f"bad request: {e}"}, 400)
+            return
+
+        if path == "/api/key":
+            key = body.get("key")
+            if key not in KEYS:
+                self.send_json({"error": "key must be up, down, select or back"}, 400)
+                return
+            self.send_json(state({"cmd": "key", "key": key}))
+        elif path == "/api/select":
+            option_id = body.get("id")
+            if not isinstance(option_id, str) or not option_id or len(option_id) > 200:
+                self.send_json({"error": "bad id"}, 400)
+                return
+            self.send_json(state({"cmd": "select", "id": option_id}))
+        elif path == "/api/answer":
+            self.send_json(state({"cmd": "answer", "yes": body.get("yes") is True}))
+        elif path == "/api/keyboard":
+            self.keyboard_request(body)
+        elif path == "/api/power":
+            action = body.get("action")
+            if action not in POWER:
+                self.send_json({"error": "action must be shutdown or reboot"}, 400)
+                return
+            log(f"{action} from {self.client_address[0]}")
+            going_down = action
+            self.send_json({"ok": True, "going_down": action})
+            threading.Thread(target=power, args=(action,), daemon=True).start()
+        else:
+            self.send_json({"error": "not found"}, 404)
+
+
+    def keyboard_request(self, body: dict) -> None:
+        if keyboard is None:
+            self.send_json({"error": "no virtual keyboard on this cabinet (see journalctl -u vpinos-remote)"}, 503)
+            return
+        key = body.get("key")
+        text = body.get("text")
+        try:
+            if isinstance(key, str) and key in NAMED_KEYS:
+                keyboard.press(key)
+            elif isinstance(text, str) and len(text) <= MAX_TEXT:
+                missing = sorted({ch for ch in text if ch not in CHARS})
+                if missing:
+                    self.send_json({"error": "can't type " + " ".join(missing)}, 400)
+                    return
+                keyboard.type(text, enter=body.get("enter") is True)
+            else:
+                self.send_json({"error": "send a key name or up to 256 characters of text"}, 400)
+                return
+        except OSError as e:
+            log(f"keyboard: {e}")
+            self.send_json({"error": f"keyboard: {e}"}, 500)
+            return
+        self.send_json({"ok": True})
+
+
+class Server(ThreadingHTTPServer):
+    """IPv6 and IPv4 on one socket where the kernel has IPv6, else IPv4."""
+    address_family = socket.AF_INET6
+
+    def server_bind(self) -> None:
+        self.socket.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
+        super().server_bind()
+
+
+def main() -> None:
+    global keyboard, MENU_SOCKET
+    # As root (vpinos-remote.service): the keyboard, then down to vpinos
+    # for everything else. Run as vpinos (testing), the keyboard works only
+    # if /dev/uinput lets this user open it.
+    try:
+        keyboard = Keyboard.create()
+    except OSError as e:
+        log(f"no virtual keyboard: {e}")
+    if os.getuid() == 0:
+        drop_privileges(USER)
+        MENU_SOCKET = f"/run/user/{os.getuid()}/vpinos-menu.sock"
+    try:
+        server: ThreadingHTTPServer = Server(("::", PORT), Handler)
+    except OSError:
+        server = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
+    print(f"vpinos-remote: listening on port {PORT}", flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    sys.exit(0)
+
+
+if __name__ == "__main__":
+    main()

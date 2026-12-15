@@ -1,0 +1,27 @@
+# VPinOS Remote: a web page on port 7777 that works as a remote for the
+# console menu (vpinos-menu) from a phone, a virtual keyboard for
+# everything else on the screen, and Shutdown and Reboot.
+# Off by default: Setup/Configuration > VPinOS > Remote Control enables
+# it (vpinos-remote-control.sh), so it starts at every boot from then on.
+#
+# Started as root on purpose, with no User=: vpinos-remote opens
+# /dev/uinput (root-only) for its virtual keyboard, then switches to
+# vpinos itself (drop_privileges) before it listens on the network. So
+# the device's permissions never change, and nothing else gets to send
+# keys. As vpinos it talks to the menu over the menu's socket in
+# /run/user/<uid>/, and shuts down and reboots through the same scoped
+# sudo rules the menu's own Shutdown and Reboot use
+# (/etc/sudoers.d/vpinos-core). So no NoNewPrivileges here: sudo needs
+# it off.
+[Unit]
+Description=VPinOS Remote (phone remote for the menu, port 7777)
+After=network.target
+
+[Service]
+ExecStartPre=-/usr/sbin/modprobe uinput
+ExecStart=/usr/bin/python3 -B /usr/libexec/vpinos/vpinos-remote
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
