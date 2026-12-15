@@ -1,8 +1,8 @@
 #!/usr/bin/python3 -B
 """Setup/Configuration > VPX > VPXMedia: table media from the VPXMedia
 library (https://media.vpinplay.com), through its sync API
-(https://media.vpinplay.com/api-spec, format 1). notes/vpxmedia-plan.md
-has the design.
+(https://media.vpinplay.com/api-spec, spec 1.3, format 1).
+notes/vpxmedia-plan.md has the design.
 
 The website makes the choices; this only reports what the cabinet has
 and carries out what was chosen. Both steps are manual:
@@ -13,6 +13,8 @@ and carries out what was chosen. Both steps are manual:
       then prints the match summary and the review link. The person opens
       the link, picks media and clicks "Send to cabinet".
       --dry-run: prints the scan, sends nothing.
+      Every scan names this cabinet's profile (below); the first send
+      asks for it.
   vpinos-vpxmedia download [--dry-run] [--yes] [<scan>]
       Takes the newest scan that was sent to the cabinet, shows what it
       adds and replaces, asks, downloads, checks each file's size and
@@ -27,8 +29,15 @@ and carries out what was chosen. Both steps are manual:
       account's API key (the password is never stored). Every other
       command does this by itself when there's no key or the key stopped
       working.
+  vpinos-vpxmedia profile [<name>]
+      Shows or changes this cabinet's sync profile: the name its scans go
+      under, so one account can sync several cabinets (spec 1.3). One
+      profile per cabinet; two cabinets on one profile replace each
+      other's table lists. Without <name> it asks, listing the account's
+      profiles (pick one to keep a reinstalled cabinet's history).
   vpinos-vpxmedia list
-      The account's scans, and what was done with each here.
+      The account's scans (every profile), and what was done with each
+      here.
   vpinos-vpxmedia auto-missing <scan>
       Makes the plan without the website: the library's main file of
       every type a sure-matched table has none of. For testing.
@@ -42,8 +51,9 @@ short label that stays the same from scan to scan (state.json).
 
 Runs as the user. Files:
   ~/.config/vpinos/vpxmedia/key          the API key, mode 600
-  ~/.config/vpinos/vpxmedia/state.json   client id, root labels,
-                                         remembered matches, sent scans
+  ~/.config/vpinos/vpxmedia/state.json   client id, sync profile, root
+                                         labels, remembered matches,
+                                         sent scans
   ~/.cache/vpinos/vpxmedia/hashes.json   SHA-1 cache (path, size, mtime)
   ~/.local/state/vpinos/vpxmedia/<scan>.json
                                          a download's journal: its plan
@@ -57,7 +67,9 @@ import hashlib
 import http.cookiejar
 import json
 import os
+import re
 import secrets
+import socket
 import shutil
 import subprocess
 import sys
@@ -91,6 +103,13 @@ MAX_MEDIA = 200
 GZIP_OVER = 64 * 1024
 SENT_SCANS_KEPT = 20
 TIMEOUT = 60
+# A sync profile name (spec 1.3, section 3): 1 to 40 letters, digits,
+# spaces, dots, dashes or underscores, starting with a letter or digit.
+# The server ignores case.
+PROFILE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._-]{0,39}")
+# Hostnames every VPinOS cabinet starts with: no use as a suggestion,
+# they'd put every cabinet on one profile.
+GENERIC_HOSTNAMES = {"", "vpinos", "localhost", "debian"}
 
 # Folders VPX's frontend never looks for tables in (TableCatalog::ScanFolder
 # in the vpinball fork; it also skips every folder starting with ".", which
@@ -322,6 +341,85 @@ def login():
         say("Logged in as %s. The key is saved; you won't need to log in again." % me.get("user", username))
         return key
     raise Error("Login failed.")
+
+
+# --- Sync profile -----------------------------------------------------------
+
+def valid_profile(name):
+    return isinstance(name, str) and bool(PROFILE_RE.fullmatch(name))
+
+
+def same_profile(a, b):
+    return (a or "").lower() == (b or "").lower()
+
+
+def server_profiles(client):
+    """The account's profile names, most recently synced first."""
+    _, data = client.call("GET", "/profiles")
+    return [p["profile"] for p in data.get("profiles") or []
+            if isinstance(p, dict) and isinstance(p.get("profile"), str)]
+
+
+def suggested_profile(taken):
+    name = socket.gethostname().split(".")[0]
+    if name.lower() in GENERIC_HOSTNAMES or not valid_profile(name):
+        return ""
+    if any(same_profile(name, t) for t in taken):
+        return ""
+    return name
+
+
+def choose_profile(client, state, why=""):
+    """Asks for this cabinet's profile and saves it. A number picks one of
+    the account's profiles (the same cabinet, reinstalled); a new name
+    makes a new one at the next send."""
+    if not sys.stdin.isatty():
+        raise Error((why + " " if why else "") + "Run: vpinos-vpxmedia profile")
+    if why:
+        say(why)
+    taken = server_profiles(client)
+    say("Each cabinet syncs under its own profile, a short name such as basement,")
+    say("so one account can sync several cabinets. Two cabinets must not share one.")
+    if taken:
+        say()
+        say("Profiles on this account:")
+        for i, name in enumerate(taken, 1):
+            say("  %d) %s" % (i, name))
+        say("Pick one only if it's this same cabinet (for example, reinstalled).")
+    suggestion = suggested_profile(taken)
+    say()
+    for _ in range(3):
+        prompt = "Profile name for this cabinet%s: " % (" [%s]" % suggestion if suggestion else "")
+        try:
+            answer = input(prompt).strip()
+        except EOFError:
+            raise Error("No profile name given.")
+        if not answer:
+            answer = suggestion
+        if answer.isdigit() and 1 <= int(answer) <= len(taken):
+            answer = taken[int(answer) - 1]
+        elif any(same_profile(answer, t) for t in taken):
+            answer = next(t for t in taken if same_profile(answer, t))
+        if not valid_profile(answer):
+            say("Use 1 to 40 letters, digits, spaces, dots, dashes or underscores, "
+                "starting with a letter or digit.")
+            continue
+        if any(same_profile(answer, t) for t in taken) and not ask(
+                "Profile %s is in use. Is it this cabinet's? Another cabinet on it "
+                "would replace this one's table list." % answer):
+            continue
+        set_profile(state, answer)
+        return answer
+    raise Error("No profile name given.")
+
+
+def set_profile(state, name):
+    old = state.get("profile") or ""
+    state["profile"] = name
+    save_state(state)
+    if old != name:
+        log("sync profile %s" % name)
+        say("This cabinet syncs as %s." % name)
 
 
 # --- Tables -----------------------------------------------------------------
@@ -592,6 +690,7 @@ def build_scan(state, types, roots=None):
     used = {labels[p]: p for p in parents}
     scan = {
         "format": 1,
+        "profile": state.get("profile") or "",
         "client": {"name": "vpinos-vpxmedia", "version": version(), "id": state["client_id"]},
         "root": ", ".join(sorted(used)),
         "roots": [{"label": label} for label in sorted(used)],
@@ -617,11 +716,21 @@ def cmd_send(dry_run=False):
     _, me = client.call("GET", "/me")
     if 1 not in (me.get("formats") or [1]):
         raise Error("This VPXMedia server no longer reads this cabinet's scans. Update VPinOS.")
-    say("Scanning the tables...")
+    if me.get("spec_version"):
+        log("server spec %s" % me["spec_version"])
+    if not valid_profile(state.get("profile")):
+        choose_profile(client, state, "This cabinet has no VPXMedia profile yet.")
+        say()
+    say("Scanning the tables as profile %s..." % state["profile"])
     scan, roots = build_scan(state, me.get("standard_types") or [])
     n_media = sum(len(t["media"]) for t in scan["tables"])
     say("%d tables, %d media files. Sending..." % (len(scan["tables"]), n_media))
-    _, reply = client.call("POST", "/scans", scan)
+    status, reply = client.call("POST", "/scans", scan)
+    if status == 409:
+        raise Error("VPXMedia didn't take the table list: %s\n\nAn account can have up to 10 "
+                    "cabinet profiles. Remove one on %s, or pick one of this account's\n"
+                    "profiles in Setup/Configuration > VPX > VPXMedia > Cabinet profile." % (
+                        reply.get("error") or "too many profiles", BASE))
     scan_id = reply.get("scan_id") or ""
     if not scan_id:
         raise Error("VPXMedia didn't return a scan id.")
@@ -629,8 +738,11 @@ def cmd_send(dry_run=False):
                                "review_url": reply.get("review_url") or ""}
     for old in sorted(state["scans"], key=lambda s: state["scans"][s].get("created", 0))[:-SENT_SCANS_KEPT]:
         del state["scans"][old]
+    # The name as the server keeps it (its first spelling).
+    if valid_profile(reply.get("profile")) and same_profile(reply["profile"], state["profile"]):
+        state["profile"] = reply["profile"]
     save_state(state)
-    log("sent scan %s: %d tables, %d media" % (scan_id, len(scan["tables"]), n_media))
+    log("sent scan %s as %s: %d tables, %d media" % (scan_id, state["profile"], len(scan["tables"]), n_media))
     s = reply.get("summary") or {}
     say()
     say("Sent. %s tables: %s matched, %s to check, %s not matched." % (
@@ -642,7 +754,15 @@ def cmd_send(dry_run=False):
         say("Since the last scan: %s new tables, %s new library files." % (
             s.get("new_tables", 0), s.get("new_files", 0)))
     say()
-    say("Now open this link on a phone or PC, logged in to the same account:")
+    if reply.get("other_client"):
+        say("Note: profile %s's last table list came from another install. If this" % state["profile"])
+        say("cabinet was reinstalled, that's expected. If another cabinet syncs as")
+        say("%s too, give one of them its own profile (Cabinet profile), or each" % state["profile"])
+        say("one's table list will replace the other's.")
+        say()
+        log("profile %s: last scan was from another client" % state["profile"])
+    say("Now open this link on a phone or PC, logged in to the same account")
+    say("(pick cabinet %s there if the page asks):" % state["profile"])
     say()
     say("    " + (reply.get("review_url") or "%s (your scans)" % BASE))
     say()
@@ -921,12 +1041,20 @@ def finish_pending_reports(client):
 
 
 def pick_scan(client, state):
-    """The newest scan sent to this cabinet, else why there's none."""
+    """The newest scan sent to this cabinet, else why there's none.
+    Asks for every profile's scans, not ?profile=: a scan sent from here
+    is this cabinet's whatever profile it went under (one sent before
+    spec 1.3, or before the profile was changed). Scans of other
+    profiles are other cabinets' and are never blamed on this one."""
+    profile = state.get("profile") or ""
     _, data = client.call("GET", "/scans")
     scans = data.get("scans") or []
     for s in scans:
         if s.get("status") == "selected" and s.get("id") in state["scans"]:
             return s["id"]
+    if profile:
+        scans = [s for s in scans if s.get("id") in state["scans"]
+                 or same_profile(s.get("profile"), profile)]
     for s in scans:
         if s.get("status") == "selected":
             raise Error("The scan sent to the cabinet (%s) wasn't made on this cabinet. "
@@ -1095,9 +1223,25 @@ def cmd_list():
         j = local.get(s.get("id"), {})
         here = ("undone" if j.get("undone") else "downloaded" if j.get("finished")
                 else "cut off" if j else "sent from here" if s.get("id") in state["scans"] else "")
-        say("%-12s %s  %-9s %5s tables  %s" % (
+        say("%-12s %s  %-12s %-9s %5s tables  %s" % (
             s.get("id"), time.strftime("%Y-%m-%d %H:%M", time.localtime(s.get("created") or 0)),
-            s.get("status"), s.get("tables_n"), here))
+            s.get("profile") or "-", s.get("status"), s.get("tables_n"), here))
+    return 0
+
+
+def cmd_profile(name=None):
+    state = load_state()
+    if name is not None:
+        if not valid_profile(name):
+            raise Error("Use 1 to 40 letters, digits, spaces, dots, dashes or underscores, "
+                        "starting with a letter or digit.")
+        set_profile(state, name)
+        return 0
+    current = state.get("profile") or ""
+    say("This cabinet syncs as %s." % current if current else "This cabinet has no profile yet.")
+    say()
+    choose_profile(Client(), state)
+    say("The next Send table list goes under it.")
     return 0
 
 
@@ -1120,6 +1264,7 @@ def cmd_auto_missing(scan_id):
 USAGE = """usage: vpinos-vpxmedia send [--dry-run]
        vpinos-vpxmedia download [--dry-run] [--yes] [<scan>]
        vpinos-vpxmedia undo [<scan>]
+       vpinos-vpxmedia profile [<name>]
        vpinos-vpxmedia login | list
        vpinos-vpxmedia auto-missing <scan>"""
 
@@ -1142,6 +1287,8 @@ def main(argv):
             return cmd_login()
         if cmd == "list" and not args and not flags:
             return cmd_list()
+        if cmd == "profile" and len(args) <= 1 and not flags:
+            return cmd_profile(args[0] if args else None)
         if cmd == "auto-missing" and len(args) == 1 and not flags:
             return cmd_auto_missing(args[0])
     except KeyboardInterrupt:

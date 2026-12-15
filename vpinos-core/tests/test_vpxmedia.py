@@ -19,7 +19,8 @@ import unittest
 from contextlib import redirect_stdout
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest import mock
-from urllib.parse import quote, unquote, urlsplit
+import re
+from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOL = os.path.join(HERE, "..", "src", "usr", "libexec", "vpinos", "vpinos-vpxmedia")
@@ -39,6 +40,8 @@ class Fake:
         self.key = KEY
         self.requests = []
         self.login_ok = ("bob", "secret")
+        self.profiles = {}       # lower-case name -> {"profile", "client_id"}
+        self.max_profiles = 10
 
     def add_file(self, name, data):
         path = "/media/B/" + quote(name)
@@ -75,7 +78,9 @@ def handler_for(fake, base):
             return True
 
         def do_GET(self):
-            path = urlsplit(self.path).path
+            url = urlsplit(self.path)
+            path = url.path
+            query = parse_qs(url.query)
             fake.requests.append(("GET", path, dict(self.headers)))
             if path.startswith("/media/"):
                 data = fake.files.get(path)
@@ -97,11 +102,16 @@ def handler_for(fake, base):
                 return
             if path == "/api/v1/me":
                 self.reply(200, {"user": "bob", "role": "user", "server_version": "t",
-                                 "formats": [1], "standard_types": TYPES})
+                                 "spec_version": "1.3", "formats": [1], "standard_types": TYPES})
+            elif path == "/api/v1/profiles":
+                self.reply(200, {"profiles": [{"profile": p["profile"]} for p in fake.profiles.values()]})
             elif path == "/api/v1/scans":
-                self.reply(200, {"scans": [{"id": i, "client_id": "", "created": 1, "updated": 1,
-                                            "status": s["status"], "tables_n": len(s["scan"]["tables"])}
-                                           for i, s in reversed(list(fake.scans.items()))]})
+                want = (query.get("profile") or [""])[0].lower()
+                self.reply(200, {"scans": [{"id": i, "profile": s["profile"], "client_id": "",
+                                            "created": 1, "updated": 1, "status": s["status"],
+                                            "tables_n": len(s["scan"]["tables"])}
+                                           for i, s in reversed(list(fake.scans.items()))
+                                           if not want or s["profile"].lower() == want]})
             elif path.endswith("/plan"):
                 s = fake.scans.get(path.split("/")[4])
                 if not s:
@@ -134,9 +144,23 @@ def handler_for(fake, base):
             if not self.authed():
                 return
             if path == "/api/v1/scans":
+                name = body.get("profile")
+                if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 ._-]{0,39}", name):
+                    self.reply(400, {"error": "profile: required"})
+                    return
+                known = fake.profiles.get(name.lower())
+                if not known and len(fake.profiles) >= fake.max_profiles:
+                    self.reply(409, {"error": "this account has 10 profiles"})
+                    return
+                cid = (body.get("client") or {}).get("id") or ""
+                other = bool(known) and known["client_id"] != cid
+                known = known or {"profile": name}
+                known["client_id"] = cid
+                fake.profiles[name.lower()] = known
                 sid = "s%d" % (len(fake.scans) + 1)
-                fake.scans[sid] = {"status": "matched", "scan": body, "plan": None}
+                fake.scans[sid] = {"status": "matched", "scan": body, "plan": None, "profile": known["profile"]}
                 self.reply(200, {"scan_id": sid, "status": "matched", "review_url": base + "/review/" + sid,
+                                 "profile": known["profile"], "other_client": other,
                                  "summary": {"tables": len(body["tables"]), "matched": 1,
                                              "need_check": 0, "unmatched": 0}})
             elif path.endswith("/report"):
@@ -204,6 +228,12 @@ class Base(unittest.TestCase):
         self.fake.requests.clear()
         self.fake.plan_items = []
         self.fake.key = KEY
+        self.fake.profiles.clear()
+        self.fake.max_profiles = 10
+        # Most tests are about one cabinet that already has its profile.
+        state = self.m.load_state()
+        state["profile"] = "basement"
+        self.m.save_state(state)
 
     def tearDown(self):
         for p in self.patches:
@@ -497,6 +527,123 @@ class TestFlow(Base):
         code, out = self.run_cmd("download", "--yes")
         self.assertEqual(code, 1)
         self.assertIn("wasn't made on this cabinet", out)
+
+
+class TestProfile(Base):
+    def forget_profile(self):
+        state = self.m.load_state()
+        del state["profile"]
+        self.m.save_state(state)
+
+    def test_every_scan_names_the_profile(self):
+        self.save_key()
+        self.make_table("T (X 1990)")
+        code, out = self.run_cmd("send")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.fake.scans["s1"]["scan"]["profile"], "basement")
+        self.assertIn("profile basement", out)
+
+    def test_first_send_asks_and_keeps_it(self):
+        self.save_key()
+        self.forget_profile()
+        self.make_table("T (X 1990)")
+        with mock.patch.object(self.m.socket, "gethostname", lambda: "vpinos"):
+            # Enter alone: the stock hostname isn't offered, so it's refused.
+            code, out = self.run_cmd("send", stdin_tty=True, inputs=["", "bad/name", "Game Room"])
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out.count("Use 1 to 40"), 2)
+        self.assertEqual(self.m.load_state()["profile"], "Game Room")
+        self.assertEqual(self.fake.scans["s1"]["scan"]["profile"], "Game Room")
+        code, out = self.run_cmd("send")       # never asked again
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.fake.scans["s2"]["scan"]["profile"], "Game Room")
+
+    def test_hostname_suggested(self):
+        self.save_key()
+        self.forget_profile()
+        self.make_table("T (X 1990)")
+        with mock.patch.object(self.m.socket, "gethostname", lambda: "garage.lan"):
+            code, out = self.run_cmd("send", stdin_tty=True, inputs=[""])
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.m.load_state()["profile"], "garage")   # Enter took the suggestion
+
+    def test_no_profile_without_keyboard(self):
+        self.save_key()
+        self.forget_profile()
+        self.make_table("T (X 1990)")
+        code, out = self.run_cmd("send")
+        self.assertEqual(code, 1)
+        self.assertIn("vpinos-vpxmedia profile", out)
+        self.assertEqual(self.fake.scans, {})
+
+    def test_pick_existing_profile_by_number(self):
+        self.save_key()
+        self.fake.profiles["basement"] = {"profile": "Basement", "client_id": "old-install"}
+        self.forget_profile()
+        self.make_table("T (X 1990)")
+        code, out = self.run_cmd("send", stdin_tty=True, inputs=["1", "y"])
+        self.assertEqual(code, 0, out)
+        self.assertIn("1) Basement", out)
+        self.assertEqual(self.m.load_state()["profile"], "Basement")
+        # The profile's last scan came from another install: say so.
+        self.assertIn("came from another install", out)
+
+    def test_existing_profile_needs_a_yes(self):
+        self.save_key()
+        self.fake.profiles["basement"] = {"profile": "Basement", "client_id": "other"}
+        self.forget_profile()
+        code, out = self.run_cmd("profile", stdin_tty=True, inputs=["basement", "n", "Garage"])
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.m.load_state()["profile"], "Garage")
+
+    def test_stored_spelling_kept(self):
+        self.save_key()
+        self.fake.profiles["basement"] = {"profile": "BaseMent", "client_id": self.m.load_state()["client_id"]}
+        self.make_table("T (X 1990)")
+        code, out = self.run_cmd("send")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.m.load_state()["profile"], "BaseMent")
+        self.assertNotIn("another install", out)
+
+    def test_too_many_profiles(self):
+        self.save_key()
+        self.fake.max_profiles = 0
+        self.make_table("T (X 1990)")
+        code, out = self.run_cmd("send")
+        self.assertEqual(code, 1)
+        self.assertIn("up to 10", out)
+
+    def test_profile_set_by_argument(self):
+        code, out = self.run_cmd("profile", "Den")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.m.load_state()["profile"], "Den")
+        code, out = self.run_cmd("profile", "-bad")
+        self.assertEqual(code, 1)
+        self.assertEqual(self.m.load_state()["profile"], "Den")
+
+    def test_other_cabinets_scans_left_alone(self):
+        # Another cabinet's plan on the same account isn't this cabinet's
+        # business: no "wasn't made on this cabinet" for it.
+        self.save_key()
+        self.make_table("T (X 1990)")
+        self.fake.scans["s9"] = {"status": "selected", "scan": {"tables": []}, "plan": None,
+                                 "profile": "garage"}
+        code, out = self.run_cmd("download", "--yes")
+        self.assertEqual(code, 1)
+        self.assertIn("Choose Send table list first", out)
+        self.assertNotIn("s9", out)
+
+    def test_scan_from_before_profiles_still_downloads(self):
+        # Sent under 1.1.46 (no profile); the cabinet then gets one.
+        self.setup_table()
+        self.run_cmd("send")
+        self.fake.scans["s1"]["profile"] = "default"
+        self.run_cmd("auto-missing", "s1")
+        self.run_cmd("profile", "Den")
+        code, out = self.run_cmd("download", "--yes")
+        self.assertEqual(code, 0, out)
+
+    setup_table = TestFlow.setup_table
 
 
 class TestLogin(Base):

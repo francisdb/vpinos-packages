@@ -1,3 +1,18 @@
+vpinos-core (1.1.50) trixie; urgency=medium
+
+  * VPXMedia: one account can now sync several cabinets. Each cabinet
+    syncs under its own profile, a short name such as basement. The
+    first Send table list asks for it (the cabinet's name is suggested)
+    and keeps it, and Setup/Configuration > VPX > VPXMedia > Cabinet
+    profile changes it. A reinstalled cabinet can pick its old profile
+    from the account's list. VPXMedia now requires a profile, so Send
+    table list doesn't work on older VPinOS versions.
+  * Send table list warns when another install sent the profile's last
+    table list: expected after a reinstall, but two cabinets on one
+    profile replace each other's table lists.
+
+ -- Superhac <superhac007@gmail.com>  Tue, 15 Dec 2026 05:49:32 -0600
+
 vpinos-core (1.1.49) trixie; urgency=medium
 
   * VPinOS Configuration: on AMD graphics and on NVIDIA with the default

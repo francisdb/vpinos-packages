@@ -327,14 +327,14 @@ action_capture_media() {
 }
 
 # Setup/Configuration > VPX > VPXMedia: vpinos-vpxmedia send | download
-# | undo, right in this terminal like Update, so its login prompt, its
+# | undo | profile, right in this terminal like Update, so its login prompt, its
 # "download these?" question and its progress stay on screen. It runs
 # as this user and logs to /var/log/vpinos-menu.log itself.
 action_vpxmedia() {
     what=${1:-send}
     case "$what" in
-        send|download|undo) ;;
-        *) echo "vpinos-menu-actions: vpxmedia send|download|undo" >&2; return 2 ;;
+        send|download|undo|profile) ;;
+        *) echo "vpinos-menu-actions: vpxmedia send|download|undo|profile" >&2; return 2 ;;
     esac
     log "selected setup/vpx/vpxmedia $what"
     /usr/libexec/vpinos/vpinos-vpxmedia "$what"

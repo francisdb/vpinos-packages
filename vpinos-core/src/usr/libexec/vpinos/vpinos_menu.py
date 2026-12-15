@@ -805,8 +805,10 @@ class VpxMediaScreen(MenuScreen):
     notes/vpxmedia-plan.md): both steps are manual. Send table list
     uploads the scan and shows the review link; the person picks media on
     the website; Download media fetches what they sent to the cabinet.
-    All three run in the terminal (action vpxmedia), which asks for the
-    account's login when there's no key yet."""
+    Cabinet profile names the cabinet, so one account can sync several
+    (spec 1.3); the first Send table list asks for it. All of them run in
+    the terminal (action vpxmedia), which asks for the account's login
+    when there's no key yet."""
 
     title_text = "VPXMedia"
     info_text = ("Send your table list, pick media for each table on media.vpinplay.com "
@@ -820,6 +822,8 @@ class VpxMediaScreen(MenuScreen):
                  help="Download what you sent to the cabinet on the website. Shows it first and asks."),
             Item("3", "Undo last download", self.undo,
                  help="Remove the last download's files and put back the ones it replaced."),
+            Item("4", "Cabinet profile", self.terminal("vpxmedia", "profile"),
+                 help="The name this cabinet syncs under, so one account can sync several cabinets."),
             SEPARATOR,
             Item("q", "Back", self.action_back, help="Back to VPX."),
         ]

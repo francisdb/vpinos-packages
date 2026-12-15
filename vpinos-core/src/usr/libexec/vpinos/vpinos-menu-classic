@@ -380,6 +380,7 @@ vpxmedia_submenu() {
         echo "1) Send table list"
         echo "2) Download media"
         echo "3) Undo last download"
+        echo "4) Cabinet profile"
         echo "q) Back"
         echo "=============================="
         choose
@@ -394,6 +395,7 @@ vpxmedia_submenu() {
                     *) log "selected setup/vpx/vpxmedia undo, cancelled" ;;
                 esac
                 ;;
+            4) clear; action_vpxmedia profile ;;
             q|Q) return ;;
             *) invalid ;;
         esac
