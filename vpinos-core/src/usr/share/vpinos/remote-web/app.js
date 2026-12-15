@@ -265,6 +265,21 @@ for (const b of document.querySelectorAll(".pad")) {
   b.addEventListener("contextmenu", (e) => e.preventDefault());
 }
 
+// Start (keys mode only): the 1 key, VPX's default Start.
+{
+  const b = $("start");
+  const stop = () => b.classList.remove("pressed");
+  b.addEventListener("pointerdown", (e) => {
+    e.preventDefault();
+    if (mode !== "keys") return;
+    b.classList.add("pressed");
+    buzz();
+    realKey({ text: "1" });
+  });
+  for (const ev of ["pointerup", "pointerleave", "pointercancel"]) b.addEventListener(ev, stop);
+  b.addEventListener("contextmenu", (e) => e.preventDefault());
+}
+
 // The key buttons (keys mode): a named key, or a letter typed as text.
 for (const b of document.querySelectorAll(".k")) {
   b.addEventListener("click", () => {

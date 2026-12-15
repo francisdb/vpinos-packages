@@ -41,7 +41,6 @@ function draftFromState(state) {
     vpinballMode: state.vpinballMode,
     cabinetAutofitMode: state.cabinetAutofitMode,
     screenFields: { ...state.screenFields },
-    fulldmd: state.fulldmd,
     syncMode: state.syncMode,
     maxFramerate: state.maxFramerate,
     maxPrerenderedFrames: state.maxPrerenderedFrames,
@@ -173,16 +172,7 @@ function cabinetExtras() {
       h("input", {
         type: "text", class: "num-input", value: draft.screenFields[f.key] || "",
         oninput: (e) => { draft.screenFields[f.key] = e.target.value; },
-      }))),
-    h("div", { class: "section-title", style: "margin-top:24px;" }, "Full DMD"),
-    h("label", { class: "option" },
-      h("input", {
-        type: "checkbox", checked: draft.fulldmd,
-        onchange: (e) => { draft.fulldmd = e.target.checked; render(); },
-      }),
-      h("div", { class: "text-col" },
-        h("div", { class: "option-name" }, "Full DMD"),
-        h("p", { class: "muted" }, meta.fulldmdDescription))));
+      }))));
 }
 
 // A pulldown per choice: the device, then that device's profiles. Save

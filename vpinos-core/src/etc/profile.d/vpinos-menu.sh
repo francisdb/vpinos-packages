@@ -54,19 +54,24 @@ if [ -z "$SSH_CONNECTION" ] && [ -t 0 ]; then
         menu | "") ;;
         *) [ "$TERM" = kmscon ] && sleep 3 ;;
     esac
+    # ran: a boot-on-startup program actually ran (for Shutdown on exit).
+    ran=
     case "$boot_mode" in
         vpinfe)
             /usr/bin/vpinos-launch vpinfe /opt/vpinfe/vpinfe
+            ran=yes
             ;;
         vpx-frontend)
             /usr/libexec/vpinos/vpinos-vpx-frontend.sh
             /usr/bin/vpinos-launch vpinball /opt/vpinball/VPinballX_BGFX
+            ran=yes
             ;;
         custom:*)
             # The cabinet owner's own entry (BOOT="yes" in
             # ~/.config/vpinos/menu.d/<id>.conf, see vpinos-custom-menu).
             # Deleted or broken since it was picked: logged, then the
             # menu, like an unknown value.
+            /usr/libexec/vpinos/vpinos-custom-menu bootable "${boot_mode#custom:}" && ran=yes
             /usr/libexec/vpinos/vpinos-custom-menu boot "${boot_mode#custom:}"
             ;;
         menu | "")
@@ -78,5 +83,24 @@ if [ -z "$SSH_CONNECTION" ] && [ -t 0 ]; then
             echo "$(date -Is): profile: unknown boot-mode '$boot_mode', falling back to menu" >>/var/log/vpinos-menu.log
             ;;
     esac
-    vpinos-menu
+    # Shutdown on exit (/etc/vpinos/boot-shutdown, set in Setup >
+    # VPinOS): the first time the boot-on-startup program exits after
+    # power-on, the menu counts down 15 seconds and shuts down; any key
+    # cancels. Once per power-on: the boot id is kept in ~/.cache, so a
+    # console restart (Console Rotation, GPU Driver) that runs the
+    # program again doesn't count down again, cancelled or not.
+    boot_shutdown=
+    if [ -n "$ran" ] && [ "$(cat /etc/vpinos/boot-shutdown 2>/dev/null)" = on ]; then
+        boot_id=$(cat /proc/sys/kernel/random/boot_id 2>/dev/null)
+        boot_shutdown_done="$HOME/.cache/vpinos/boot-shutdown-boot-id"
+        if [ -n "$boot_id" ] && [ "$(cat "$boot_shutdown_done" 2>/dev/null)" != "$boot_id" ]; then
+            mkdir -p "${boot_shutdown_done%/*}" && echo "$boot_id" >"$boot_shutdown_done"
+            boot_shutdown=1
+        fi
+    fi
+    if [ -n "$boot_shutdown" ]; then
+        VPINOS_BOOT_SHUTDOWN=1 vpinos-menu
+    else
+        vpinos-menu
+    fi
 fi

@@ -128,6 +128,15 @@ def boot_mode() -> str:
     return read("/etc/vpinos/boot-mode", "menu")
 
 
+def boot_shutdown() -> str:
+    """Shutdown on exit, on or off (the actions' boot_shutdown_label)."""
+    return "on" if read("/etc/vpinos/boot-shutdown") == "on" else "off"
+
+
+# Shutdown on exit's countdown, in seconds.
+BOOT_SHUTDOWN_SECONDS = 15
+
+
 ROTATIONS = {"0": "Normal", "3": "90 Left", "1": "90 Right"}
 
 
@@ -645,6 +654,61 @@ class MessageScreen(ModalScreen[None]):
         self.dismiss()
 
 
+class ShutdownCountdownScreen(MessageScreen):
+    """Shutdown on exit's countdown, over the main menu when the profile
+    script starts it with VPINOS_BOOT_SHUTDOWN=1. Dismissed with True at 0
+    (shut down), False on any key, Cancel or the remote's OK. A
+    MessageScreen, so the remote shows it as a message, with the text
+    updated every second."""
+
+    def __init__(self, seconds: int) -> None:
+        self.left = seconds
+        self.closed = False
+        super().__init__(self.text())
+
+    def text(self) -> str:
+        unit = "second" if self.left == 1 else "seconds"
+        return f"Shutting down in {self.left} {unit}.\nPress any key to cancel."
+
+    def compose(self) -> ComposeResult:
+        with Vertical(classes="dialog"):
+            yield Static(self.message, id="countdown", classes="question")
+            with Horizontal(classes="buttons"):
+                yield Button("Cancel", id="ok", variant="primary")
+
+    def on_mount(self) -> None:
+        super().on_mount()
+        self.set_interval(1, self.tick)
+
+    def tick(self) -> None:
+        if self.closed:
+            return
+        self.left -= 1
+        if self.left <= 0:
+            self.finish(True)
+            return
+        self.message = self.text()
+        self.query_one("#countdown", Static).update(self.message)
+
+    def on_key(self, event) -> None:
+        event.stop()
+        event.prevent_default()
+        self.finish(False)
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        self.finish(False)
+
+    def action_close(self) -> None:
+        self.finish(False)
+
+    def finish(self, shut_down: bool) -> None:
+        # A key, the button and the timer can all land at once.
+        if self.closed:
+            return
+        self.closed = True
+        self.dismiss(shut_down)
+
+
 class BusyScreen(ModalScreen[None]):
     """Up while a setter runs. On kmscon a Console Rotation or GPU Driver
     change restarts the console, which ends this menu while this is still
@@ -774,6 +838,8 @@ class SetupVpinosScreen(MenuScreen):
         if settings_kept():
             items.append(Item("6", "Boot on startup", self.open(BootModeScreen), value=boot_mode_label(),
                               help="What starts when the cabinet is switched on."))
+            items.append(Item("7", "Shutdown on exit", self.open(BootShutdownScreen), value=boot_shutdown(),
+                              help="Shut down when the Boot on startup program is first exited after power-on."))
         return items + [SEPARATOR, self.back_item()]
 
     def vpinos_config(self) -> None:
@@ -1022,6 +1088,24 @@ class BootModeScreen(ChoiceScreen):
 
     def current_value(self) -> str:
         return boot_mode()
+
+
+class BootShutdownScreen(ChoiceScreen):
+    """Shutdown on exit (see action_set_boot_shutdown and the profile
+    script): the first exit of the Boot on startup program after power-on
+    counts down, then shuts down (ShutdownCountdownScreen)."""
+
+    title_text = "Shutdown on exit"
+    setter = "set-boot-shutdown"
+    info_text = (f"The first time the Boot on startup program is exited after power-on, "
+                 f"shut down after {BOOT_SHUTDOWN_SECONDS} seconds. Any key cancels it.")
+    choices = [
+        ("on", "On", "Shut down after the Boot on startup program's first exit."),
+        ("off", "Off", "Stay in the menu (the default)."),
+    ]
+
+    def current_value(self) -> str:
+        return boot_shutdown()
 
 
 class VpxPluginsScreen(MenuScreen):
@@ -1491,8 +1575,9 @@ class VpinosMenu(App):
 
     ENABLE_COMMAND_PALETTE = False
 
-    def __init__(self) -> None:
+    def __init__(self, boot_shutdown: bool = False) -> None:
         super().__init__()
+        self.boot_shutdown = boot_shutdown
         self.ansi_theme_dark = XTERM_COLOURS
         # For VPinOS Remote: the last item selected, what's running in
         # the terminal now (None when the menu is up), the last
@@ -1506,6 +1591,17 @@ class VpinosMenu(App):
         self.push_screen(MainScreen())
         if not os.environ.get("SSH_CONNECTION"):
             self.remote.start(asyncio.get_running_loop())
+        if self.boot_shutdown:
+            log("shutdown on exit: counting down")
+            self.push_screen(ShutdownCountdownScreen(BOOT_SHUTDOWN_SECONDS), self.boot_shutdown_done)
+
+    def boot_shutdown_done(self, shut_down: Optional[bool]) -> None:
+        if shut_down:
+            self.selected = "Shutdown"
+            self.run_action_in_terminal(("boot-shutdown",))
+        else:
+            log("shutdown on exit: cancelled")
+            self.notify("Shutdown cancelled.", timeout=5)
 
     def notify(self, message: str, **kwargs) -> None:
         """Also kept for the remote, which shows it on the phone."""
@@ -1541,8 +1637,9 @@ class VpinosMenu(App):
             elif key == "back":
                 screen.dismiss(False)
         elif isinstance(screen, MessageScreen):
-            if key in ("select", "back"):
-                screen.dismiss()
+            # Any key cancels Shutdown on exit's countdown.
+            if key in ("select", "back") or isinstance(screen, ShutdownCountdownScreen):
+                screen.action_close()
         elif isinstance(screen, MenuScreen):
             menu = screen.query_one("#menu", OptionList)
             if key == "up":
@@ -1568,7 +1665,7 @@ class VpinosMenu(App):
         if isinstance(screen, ConfirmScreen):
             screen.dismiss(yes)
         elif isinstance(screen, MessageScreen):
-            screen.dismiss()
+            screen.action_close()
 
     def remote_state(self) -> dict:
         state: dict = {"menu": True, "running": None, "toast": self.toast,
@@ -1646,7 +1743,10 @@ class VpinosMenu(App):
 
 
 def main() -> None:
-    app = VpinosMenu()
+    # Taken out of the environment first: Update VPinOS restarts this
+    # menu (execv below), which mustn't count down again.
+    boot_shutdown = os.environ.pop("VPINOS_BOOT_SHUTDOWN", "") == "1"
+    app = VpinosMenu(boot_shutdown)
     try:
         result = app.run()
     finally:

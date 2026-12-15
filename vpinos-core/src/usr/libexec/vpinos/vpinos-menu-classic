@@ -190,6 +190,64 @@ boot_mode_submenu() {
     done
 }
 
+# Shutdown on exit: shut down when the Boot on startup program is first
+# exited after power-on (see action_set_boot_shutdown).
+boot_shutdown_submenu() {
+    while true; do
+        clear
+        print_logo
+        echo "      Shutdown on exit"
+        echo "=============================="
+        echo "Currently: $(boot_shutdown_label)"
+        echo "The first time the Boot on startup program is exited after"
+        echo "power-on, shut down after 15 seconds. Any key cancels."
+        echo
+        echo "1) On"
+        echo "2) Off (default)"
+        echo "q) Cancel, no change"
+        echo "=============================="
+        choose
+        case "$choice" in
+            1) action_set_boot_shutdown on; after_set $?; return ;;
+            2) action_set_boot_shutdown off; after_set $?; return ;;
+            q|Q) return ;;
+            *) invalid ;;
+        esac
+    done
+}
+
+# Shutdown on exit's countdown, when the profile script starts the menu
+# with VPINOS_BOOT_SHUTDOWN=1: 15 seconds, then action_boot_shutdown.
+# Any key cancels. The terminal reads one key at a time with a 1-second
+# timeout (dash's read has no -t).
+boot_shutdown_countdown() {
+    log "shutdown on exit: counting down"
+    old_stty=$(stty -g)
+    stty -icanon -echo min 0 time 10
+    n=15
+    while [ "$n" -gt 0 ]; do
+        unit=seconds
+        [ "$n" = 1 ] && unit="second "
+        printf '\rShutting down in %2d %s. Press any key to cancel. ' "$n" "$unit"
+        if [ "$(dd bs=1 count=1 2>/dev/null | wc -c)" -gt 0 ]; then
+            # The rest of a multi-byte key (arrows), so it isn't read as
+            # a menu choice.
+            stty min 0 time 0
+            dd bs=64 count=1 >/dev/null 2>&1
+            stty "$old_stty"
+            echo
+            log "shutdown on exit: cancelled"
+            echo "Shutdown cancelled."
+            sleep 2
+            return
+        fi
+        n=$((n - 1))
+    done
+    stty "$old_stty"
+    echo
+    action_boot_shutdown
+}
+
 # VPinOS Remote, the phone remote on port 7777. The remote drives the
 # Textual menu only; from this menu it can still shut down and reboot.
 remote_control_submenu() {
@@ -318,6 +376,7 @@ setup_vpinos_submenu() {
         echo "5) Remote Control: $(remote_control_label)"
         if settings_kept; then
             echo "6) Boot on startup: $(boot_mode_label)"
+            echo "7) Shutdown on exit: $(boot_shutdown_label)"
         fi
         echo "q) Back"
         echo "=============================="
@@ -329,6 +388,7 @@ setup_vpinos_submenu() {
             4) action_network ;;
             5) remote_control_submenu ;;
             6) if settings_kept; then boot_mode_submenu; else invalid; fi ;;
+            7) if settings_kept; then boot_shutdown_submenu; else invalid; fi ;;
             q|Q) return ;;
             *) invalid ;;
         esac
@@ -900,6 +960,15 @@ confirm() {
         *) return 1 ;;
     esac
 }
+
+# Unset first: Update VPinOS re-runs this menu, which mustn't count down
+# again.
+if [ "$VPINOS_BOOT_SHUTDOWN" = 1 ]; then
+    unset VPINOS_BOOT_SHUTDOWN
+    clear
+    print_logo
+    boot_shutdown_countdown
+fi
 
 while true; do
     clear

@@ -577,6 +577,44 @@ action_set_boot_mode() {
     echo "$msg"
 }
 
+# Shutdown on exit: /etc/vpinos/boot-shutdown, on or off (the default),
+# vpinos-owned like boot-mode. When it's on, /etc/profile.d/vpinos-menu.sh
+# starts the menu with VPINOS_BOOT_SHUTDOWN=1 the first time the
+# Boot on startup program exits after power-on, and the menu counts down
+# 15 seconds, then runs action_boot_shutdown. Any key cancels.
+action_set_boot_shutdown() {
+    case "$1" in
+        on)
+            msg="Will shut down 15 seconds after the Boot on startup program is first exited (any key cancels)."
+            case "$(cat /etc/vpinos/boot-mode 2>/dev/null)" in
+                menu | "") msg="$msg Boot on startup is the VPinOS menu, so pick a program there for this to do anything." ;;
+            esac
+            ;;
+        off) msg="Won't shut down when the Boot on startup program is exited." ;;
+        *) echo "usage: set-boot-shutdown on|off" >&2; return 2 ;;
+    esac
+    if ! echo "$1" > /etc/vpinos/boot-shutdown; then
+        log "couldn't write /etc/vpinos/boot-shutdown ($1)"
+        echo "Couldn't save the setting to /etc/vpinos/boot-shutdown. No change made."
+        return 3
+    fi
+    log "boot-shutdown set to $1"
+    echo "$msg"
+}
+
+boot_shutdown_label() {
+    case "$(cat /etc/vpinos/boot-shutdown 2>/dev/null)" in
+        on) echo on ;;
+        *) echo off ;;
+    esac
+}
+
+# The end of Shutdown on exit's countdown (both menus).
+action_boot_shutdown() {
+    log "shutdown on exit: countdown ended, shutting down"
+    sudo /usr/bin/systemctl poweroff
+}
+
 # VPinOS Remote (vpinos-remote.service): a web page on port 7777 that
 # works as a remote for this menu from a phone. Turned on and off through
 # vpinos-remote-control.sh (sudo'd: it enables and starts a system unit).

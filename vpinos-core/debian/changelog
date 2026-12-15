@@ -1,3 +1,25 @@
+vpinos-core (1.1.53) trixie; urgency=medium
+
+  * Shutdown on exit: a new setting in Setup/Configuration > VPinOS, below
+    Boot on startup (off by default). When it's on, the first time the
+    Boot on startup program is exited after the cabinet is switched on,
+    the menu counts down 15 seconds and shuts down. Any key on the cabinet,
+    or any button on the phone remote, cancels it. It happens once per
+    power-on: after that the menu stays up as usual.
+  * VPinOS Remote: a round START button above the Back button presses the
+    1 key, Visual Pinball's default Start button. It works while a table
+    or another program is on the screen.
+  * VPinOS Configuration no longer adds a [Plugin.B2SLegacy] section to
+    VPinballX.ini. Visual Pinball removed the Legacy B2S plugin, so the
+    Full DMD checkbox that wrote it did nothing and is gone.
+  * VPinOS Configuration's screen priorities now land in [ScoreView]. On
+    Visual Pinball 10.9 they could be written into [Backglass] instead,
+    which comes first in the file. They're now PUP 3, B2S 2 and Nixie 1
+    (Nixie is the renamed ScoreView renderer). The old
+    Priority.B2SLegacyDMD is no longer written.
+
+ -- Superhac <superhac007@gmail.com>  Tue, 15 Dec 2026 12:48:54 -0600
+
 vpinos-core (1.1.52) trixie; urgency=medium
 
   * VPinOS Remote: use a phone as a remote for the cabinet. Turn it on in

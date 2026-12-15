@@ -244,9 +244,9 @@ code { font-size: 13px; }
   grid-template-columns: repeat(3, 1fr);
   grid-template-rows: repeat(3, 64px);
   grid-template-areas:
-    ".    up   ."
-    "back ok   fwd"
-    ".    down .";
+    "start up   ."
+    "back  ok   fwd"
+    ".     down .";
   gap: 10px;
   padding: 14px 18px calc(14px + env(safe-area-inset-bottom));
   border-top: 1px solid var(--line);
@@ -282,6 +282,22 @@ code { font-size: 13px; }
 }
 .pad.ok:active { background: var(--accent); color: #000; }
 #pad.disabled .pad { opacity: 0.35; pointer-events: none; }
+/* Start: smaller and round, above Back. Only in keys mode (#pad.raw). */
+.start {
+  grid-area: start;
+  align-self: center;
+  justify-self: center;
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  border: 2px solid var(--accent);
+  background: #0b2230;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.5px;
+}
+.start:active, .start.pressed { background: var(--accent); color: #000; }
+#pad:not(.raw) .start { opacity: 0.35; pointer-events: none; }
 
 /* Dialogs and sheets */
 
