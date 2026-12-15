@@ -1,3 +1,13 @@
+vpinos-core (1.1.49) trixie; urgency=medium
+
+  * VPinOS Configuration: on AMD graphics and on NVIDIA with the default
+    (NVK) driver, a blank Max Prerendered Frames now shows as 2 instead
+    of 1, and Save writes it to VPinballX.ini. A value that's already set
+    is kept, and this only happens once: after the first Save, a blank
+    value means 1 again. NVIDIA's own driver keeps 1.
+
+ -- Superhac <superhac007@gmail.com>  Tue, 15 Dec 2026 05:14:54 -0600
+
 vpinos-core (1.1.48) trixie; urgency=medium
 
   * New installs and the live USB with VPinFE 3.0 now get VPinOS's VPinFE

@@ -703,16 +703,70 @@ def parse_existing_sync_mode():
     return value if value in ("0", "1", "2", "3") else "3"
 
 
+# Marks that a Save has written MaxPrerenderedFrames once. From then on a
+# blank value means "1" again (VPX's default) and the GPU default below is
+# never offered again, even if the key is blanked by hand later.
+MAX_PRERENDERED_FRAMES_STAMP = os.path.expanduser(
+    "~/.local/state/vpinos/max-prerendered-frames-set"
+)
+
+# Kernel drivers whose cards VPX renders through Mesa's Vulkan drivers:
+# amdgpu (RADV) and nouveau (NVK). There VPinOS offers 2 instead of VPX's
+# 1 for a blank MaxPrerenderedFrames.
+MESA_VULKAN_KERNEL_DRIVERS = {"amdgpu", "nouveau"}
+
+
+def gpu_kernel_drivers():
+    # The kernel driver bound to each DRM card (card0, card1, ...; not the
+    # connectors like card0-HDMI-A-1).
+    drivers = set()
+    for card in glob.glob("/sys/class/drm/card*"):
+        if not re.fullmatch(r"card\d+", os.path.basename(card)):
+            continue
+        link = os.path.join(card, "device", "driver")
+        if os.path.exists(link):
+            drivers.add(os.path.basename(os.path.realpath(link)))
+    return drivers
+
+
+def default_max_prerendered_frames():
+    # What a blank or missing MaxPrerenderedFrames shows as, so Save writes
+    # it: "2" on AMD (amdgpu) or NVK (nouveau), only until a Save has
+    # written the key once (MAX_PRERENDERED_FRAMES_STAMP). Otherwise "1",
+    # VPX's own documented default. NVIDIA's own driver keeps "1", also
+    # when another card (an AMD iGPU, for example) is present.
+    if os.path.exists(MAX_PRERENDERED_FRAMES_STAMP):
+        return "1"
+    drivers = gpu_kernel_drivers()
+    if "nvidia" in drivers or not drivers & MESA_VULKAN_KERNEL_DRIVERS:
+        return "1"
+    return "2"
+
+
 def parse_existing_max_prerendered_frames():
-    # "1" when blank/missing -- matches VPX's own documented default.
+    # Blank/missing -> default_max_prerendered_frames(). An invalid value
+    # (not blank) shows as "1".
     try:
         with open(VPX_INI_PATH) as f:
             content = f.read()
     except OSError:
-        return "1"
-    m = re.search(r"^[ \t]*MaxPrerenderedFrames[ \t]*=[ \t]*(\d+)", content, re.IGNORECASE | re.MULTILINE)
-    value = m.group(1) if m else "1"
+        return default_max_prerendered_frames()
+    m = re.search(r"^[ \t]*MaxPrerenderedFrames[ \t]*=[ \t]*(\S*)", content, re.IGNORECASE | re.MULTILINE)
+    value = m.group(1) if m else ""
+    if not value:
+        return default_max_prerendered_frames()
     return value if value in ("1", "2", "3") else "1"
+
+
+def mark_max_prerendered_frames_set():
+    # Never fails the Save: without the stamp the ini still holds the
+    # saved value, so the GPU default isn't offered unless it's blanked.
+    try:
+        os.makedirs(os.path.dirname(MAX_PRERENDERED_FRAMES_STAMP), exist_ok=True)
+        with open(MAX_PRERENDERED_FRAMES_STAMP, "w"):
+            pass
+    except OSError:
+        pass
 
 
 def parse_existing_screen_field(key):
@@ -793,6 +847,8 @@ def save_vpinball_settings(
                 )
     with open(VPX_INI_PATH, "w") as f:
         f.write(content)
+    if max_prerendered_frames is not None:
+        mark_max_prerendered_frames_set()
 
 
 def vpinfe_is_3x():
