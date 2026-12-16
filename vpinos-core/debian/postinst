@@ -28,24 +28,22 @@ seed() {
     touch "$stamp"
 }
 
-# VPinFE's default settings and theme for the `vpinos` user, chosen by
-# the installed VPinFE's version. Runs at configure, and again whenever
-# the vpinfe package is installed, upgraded or downgraded: dpkg calls
-# this script with `triggered` for that (debian/vpinos-core.triggers), so
-# it doesn't matter which of vpinos-core and vpinfe arrives first.
+# VPinFE's default settings and theme for the `vpinos` user. Runs at
+# configure, and again whenever the vpinfe package is installed or
+# upgraded: dpkg calls this script with `triggered` for that
+# (debian/vpinos-core.triggers), so it doesn't matter which of
+# vpinos-core and vpinfe arrives first. VPinFE is 3.0 or newer (the
+# Depends; 2.x support went in 1.1.56).
 #
-#   2.x  vpinfe.ini and themes/Revolution, seeded once like the rest.
-#   3.0, an existing cabinet (vpinfe.ini or vpinfe.json already there):
+#   An existing cabinet (vpinfe.ini or vpinfe.json already there):
 #        nothing. On its first start VPinFE converts vpinfe.ini to
-#        vpinfe.json (keeping the ini, so going back to 2.x finds it) and
-#        copies themes/ into frontend_themes/.
-#   3.0, a fresh install or live boot (neither file): the same
-#        vpinfe.ini, so VPinFE's first start converts it exactly as on an
-#        upgraded cabinet (its conversion also builds the VPX launcher
-#        from vpxbinpath, which a hand-made vpinfe.json would miss), and
-#        frontend_themes/Revolution 2.x, which VPinFE would otherwise
-#        have to download: a new install may have no internet. Never a
-#        vpinfe.json: VPinFE only converts when there's none.
+#        vpinfe.json and copies themes/ into frontend_themes/.
+#   A fresh install or live boot (neither file): vpinfe.ini, so VPinFE's
+#        first start converts it (its conversion also builds the VPX
+#        launcher from vpxbinpath, which a hand-made vpinfe.json would
+#        miss), and frontend_themes/Revolution 2.x, which VPinFE would
+#        otherwise have to download: a new install may have no internet.
+#        Never a vpinfe.json: VPinFE only converts when there's none.
 setup_vpinfe() {
     getent passwd vpinos >/dev/null || return 0
     home=$(getent passwd vpinos | cut -d: -f6)
@@ -53,19 +51,11 @@ setup_vpinfe() {
     case "$(dpkg-query -W -f='${db:Status-Status}' vpinfe 2>/dev/null || true)" in
         "" | not-installed | config-files) return 0 ;;
     esac
-    version=$(dpkg-query -W -f='${Version}' vpinfe 2>/dev/null || true)
-    [ -n "$version" ] || return 0
     cfg=$home/.config/vpinfe
-    install -d -o vpinos -g vpinos "$home/.config" "$cfg"
-    if dpkg --compare-versions "$version" lt 3.0~; then
-        install -d -o vpinos -g vpinos "$cfg/themes"
-        seed "$cfg/vpinfe.ini" vpinos:vpinos 0644
-        seed "$cfg/themes/Revolution" vpinos:vpinos
-    elif [ ! -e "$cfg/vpinfe.json" ] && [ ! -e "$cfg/vpinfe.ini" ]; then
-        install -d -o vpinos -g vpinos "$cfg/frontend_themes"
-        seed "$cfg/vpinfe.ini" vpinos:vpinos 0644
-        seed "$cfg/frontend_themes/Revolution" vpinos:vpinos
-    fi
+    [ ! -e "$cfg/vpinfe.json" ] && [ ! -e "$cfg/vpinfe.ini" ] || return 0
+    install -d -o vpinos -g vpinos "$home/.config" "$cfg" "$cfg/frontend_themes"
+    seed "$cfg/vpinfe.ini" vpinos:vpinos 0644
+    seed "$cfg/frontend_themes/Revolution" vpinos:vpinos
 }
 
 case "$1" in
