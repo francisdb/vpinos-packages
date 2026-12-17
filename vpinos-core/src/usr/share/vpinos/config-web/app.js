@@ -21,7 +21,7 @@ function h(tag, attrs, ...kids) {
 }
 
 let meta = null;
-let monitors = [];   // last /api/state fetch's monitor list: [{name,id,description,geometry,rates,rate,role}]
+let monitors = [];   // last /api/state fetch's monitor list: [{name,id,description,geometry,modes,mode,role}]
 let audio = null;    // last /api/state fetch's sound devices: {devices: [{id,name,active,profiles}], error?}
 let draft = null;    // editable snapshot, exactly the /api/save body shape
 let lastSaved = null; // JSON string of draft right after a load/save, to detect unsaved edits
@@ -29,14 +29,14 @@ let identifying = false;
 let statusMsg = null; // {text, kind: "ok" | "err"}
 
 function draftFromState(state) {
-  const roles = {}, rates = {};
+  const roles = {}, modes = {};
   for (const m of state.monitors) {
     roles[m.name] = m.role || "";
-    rates[m.name] = m.rate;
+    modes[m.name] = m.mode;
   }
   return {
     roles,
-    rates,
+    modes,
     tableRotation: state.tableRotation,
     vpinballMode: state.vpinballMode,
     cabinetAutofitMode: state.cabinetAutofitMode,
@@ -89,13 +89,11 @@ function monitorRow(m) {
   // "preferred" (vpinos-config's PREFERRED_RATE) comes first: Hyprland
   // then uses the timing the display's EDID marks as preferred, for
   // displays that show no signal at the explicit WxH@rate.
-  const rateOpts = ["preferred", ...m.rates].map((rate) => h("label", { class: "radio" },
-    h("input", {
-      type: "radio", name: "rate-" + m.name, value: String(rate), checked: draft.rates[m.name] === rate,
-      onchange: () => { draft.rates[m.name] = rate; render(); },
-    }),
-    h("span", { title: rate === "preferred" ? "The display's own preferred mode (EDID)" : null },
-      rate === "preferred" ? "Preferred" : String(rate))));
+  const modeSelect = h("select", {
+    class: "select mode-select", title: "Preferred: the display's own preferred mode (EDID)",
+    onchange: (e) => { draft.modes[m.name] = e.target.value; render(); },
+  }, ["preferred", ...m.modes].map((mode) => h("option", { value: mode, selected: draft.modes[m.name] === mode },
+    mode === "preferred" ? "Preferred" : mode.replace("@", " @ ") + " Hz")));
   return h("div", { class: "row card-row" },
     h("div", { class: "col monitor" },
       h("div", { class: "mon-name" }, m.name, h("span", { class: "muted small" }, ` (ID ${m.id})`)),
@@ -103,7 +101,7 @@ function monitorRow(m) {
     h("div", { class: "col show" },
       h("button", { class: "show", type: "button", disabled: identifying, onclick: () => onShow(m.name) }, "SHOW")),
     h("div", { class: "col role" }, roleOpts),
-    h("div", { class: "col rate" }, rateOpts));
+    h("div", { class: "col rate" }, modeSelect));
 }
 
 function monitorTable() {
@@ -112,7 +110,7 @@ function monitorTable() {
       h("div", { class: "col monitor" }, "MONITOR"),
       h("div", { class: "col show" }, "IDENTIFY"),
       h("div", { class: "col role" }, "ROLE"),
-      h("div", { class: "col rate" }, "REFRESH RATE")),
+      h("div", { class: "col rate" }, "MODE")),
     monitors.map(monitorRow));
 }
 

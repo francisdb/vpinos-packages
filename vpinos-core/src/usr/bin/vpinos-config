@@ -80,9 +80,9 @@ END_MARKER = "# END vpinos-workspace-monitors"
 # (Table/Backglass/DMD) and only ever covers monitors someone assigned a
 # role to; this one is keyed by *every detected output*, assigned or not,
 # so a connected-but-unused monitor still gets a real mode line instead of
-# Hyprland's own `preferred` auto-negotiation (see refresh_rates_for()'s
+# Hyprland's own `preferred` auto-negotiation (see modes_for()'s
 # own comment for why that auto-negotiation isn't trustworthy on its own).
-# A monitor can opt back into `preferred` from the REFRESH RATE column
+# A monitor can opt back into `preferred` from the MODE column
 # (PREFERRED_RATE): some displays -- LCD DMDs behind a scaler board, for
 # one -- list a second timing at the same WxH@rate as their EDID
 # preferred one, Hyprland's explicit-mode match can land on that other
@@ -445,52 +445,58 @@ def save_vpinfe_window_rules():
 
 
 # ---- monitor modes (resolution/refresh rate) --------------------------------
-# The REFRESH RATE column's first choice: write `preferred` instead of
+# The MODE column's first choice: write `preferred` instead of
 # WxH@rate, so Hyprland uses the exact timing the display's EDID marks
-# as preferred (see MODE_BEGIN_MARKER). Stands in for a rate everywhere
-# a rate goes -- state()'s "rate", the Save body's "rates" values,
-# build_monitor_mode_lines()'s chosen_rates.
+# as preferred (see MODE_BEGIN_MARKER). Stands in for a mode everywhere
+# a mode goes -- state()'s "mode", the Save body's "modes" values,
+# build_monitor_mode_lines()'s chosen_modes.
 PREFERRED_RATE = "preferred"
 
 
-def refresh_rates_for(mon):
+def format_mode(width, height, rate):
+    return f"{width}x{height}@{float(rate):.2f}"
+
+
+def modes_for(mon):
     # Hyprland's own `availableModes` (confirmed present in this exact
     # shipped build via `strings` on /usr/bin/Hyprland: the JSON field and
     # its "{}x{}@{:.2f}Hz" format string are both in the binary) lists
     # every mode the display's EDID actually advertises -- not just
-    # whichever one Hyprland picked as current. Only the rates available
-    # at the CURRENT resolution are offered here; this tool doesn't let
-    # you change resolution, only which refresh rate to run it at.
-    width, height = mon.get("width"), mon.get("height")
-    rates = []
-    pattern = re.compile(rf"^{width}x{height}@([\d.]+)Hz$")
+    # whichever one Hyprland picked as current. All of them are offered,
+    # not only the rates at the current resolution: a display's EDID
+    # preferred mode can be a lower resolution that only runs at 60Hz
+    # while its higher rates exist only at another resolution (e.g. a 4K
+    # panel preferring 2560x1440@59.95 and offering 120Hz only at
+    # 3840x2160). Largest resolution first, then fastest rate.
+    modes = []
     for mode in mon.get("availableModes", []) or []:
-        m = pattern.match(mode)
+        m = re.match(r"^(\d+)x(\d+)@([\d.]+)Hz$", mode)
         if m:
-            rate = round(float(m[1]), 2)
-            if rate not in rates:
-                rates.append(rate)
-    if not rates:
+            key = (int(m[1]), int(m[2]), round(float(m[3]), 2))
+            if key not in modes:
+                modes.append(key)
+    modes.sort(key=lambda k: (k[0] * k[1], k[0], k[2]), reverse=True)
+    result = [format_mode(*k) for k in modes]
+    if not result:
         # No availableModes data (older Hyprland, or a virtual/headless
-        # output) -- fall back to just the single rate Hyprland reports
-        # as current, so there's always at least one option to show.
-        rates = [round(mon.get("refreshRate", 60.0), 2)]
-    rates.sort(reverse=True)
-    return rates
+        # output) -- fall back to just the mode Hyprland reports as
+        # current, so there's always at least one option to show.
+        result = [current_mode_of(mon)]
+    return result
 
 
-def current_rate_of(mon):
+def current_mode_of(mon):
     # `refreshRate` (the currently active mode) is reported to 5 decimal
-    # places, availableModes entries to 2 -- round both the same way
-    # before comparing, or an exact string/float match would never hit.
-    return round(mon.get("refreshRate", 60.0), 2)
+    # places, availableModes entries to 2 -- format both the same way
+    # before comparing, or an exact string match would never hit.
+    return format_mode(mon.get("width"), mon.get("height"), mon.get("refreshRate", 60.0))
 
 
 def parse_existing_modes():
     # Same idea as parse_existing_roles(): pre-fill each monitor's
-    # refresh-rate and rotation choice from whatever's already saved, so
+    # mode and rotation choice from whatever's already saved, so
     # reopening this tool doesn't reset a prior choice back to "whatever's
-    # current". Returns {name: {"rate": float or PREFERRED_RATE,
+    # current". Returns {name: {"mode": "WxH@rate" or PREFERRED_RATE,
     # "transform": int}}.
     try:
         with open(HYPRLAND_CONF) as f:
@@ -504,17 +510,17 @@ def parse_existing_modes():
     body = content[start + len(MODE_BEGIN_MARKER) : end]
     result = {}
     for line in body.splitlines():
-        m = re.match(r"\s*monitor\s*=\s*([^\s,]+)\s*,\s*(?:\d+x\d+@([\d.]+)|preferred)\s*,", line)
+        m = re.match(r"\s*monitor\s*=\s*([^\s,]+)\s*,\s*(?:(\d+)x(\d+)@([\d.]+)|preferred)\s*,", line)
         if m:
             t = re.search(r",\s*transform\s*,\s*(\d+)", line)
             result[m.group(1)] = {
-                "rate": round(float(m.group(2)), 2) if m.group(2) else PREFERRED_RATE,
+                "mode": format_mode(m.group(2), m.group(3), m.group(4)) if m.group(2) else PREFERRED_RATE,
                 "transform": int(t.group(1)) if t else 0,
             }
     return result
 
 
-def build_monitor_mode_lines(monitors, chosen_rates):
+def build_monitor_mode_lines(monitors, chosen_modes):
     # One line per *detected* monitor, not just role-assigned ones (see
     # MODE_BEGIN_MARKER's own comment for why) -- resolution@refresh is
     # the only thing this tool actually lets you choose; position is
@@ -566,8 +572,7 @@ def build_monitor_mode_lines(monitors, chosen_rates):
     # EDID's preferred timing itself (see MODE_BEGIN_MARKER).
     lines = []
     for mon in monitors:
-        rate = chosen_rates.get(mon["name"], current_rate_of(mon))
-        mode = PREFERRED_RATE if rate == PREFERRED_RATE else f"{mon['width']}x{mon['height']}@{rate:.2f}"
+        mode = chosen_modes.get(mon["name"], current_mode_of(mon))
         lines.append(f"monitor = {mon['name']}, {mode}, auto, 1")
     return lines
 
@@ -1163,18 +1168,19 @@ class App:
         existing_modes = parse_existing_modes()
         monitors = []
         for mon in self.monitors:
-            available_rates = refresh_rates_for(mon)
-            default_rate = existing_modes.get(mon["name"], {}).get("rate", current_rate_of(mon))
-            if default_rate != PREFERRED_RATE and default_rate not in available_rates:
-                default_rate = available_rates[0]
+            available_modes = modes_for(mon)
+            default_mode = existing_modes.get(mon["name"], {}).get("mode", current_mode_of(mon))
+            if default_mode != PREFERRED_RATE and default_mode not in available_modes:
+                current = current_mode_of(mon)
+                default_mode = current if current in available_modes else available_modes[0]
             monitors.append(
                 {
                     "name": mon["name"],
                     "id": mon["id"],
                     "description": mon.get("description", ""),
                     "geometry": geometry_of(mon),
-                    "rates": available_rates,
-                    "rate": default_rate,
+                    "modes": available_modes,
+                    "mode": default_mode,
                     "role": existing_roles.get(mon["name"], ""),
                 }
             )
@@ -1266,19 +1272,18 @@ class App:
 
         # Every detected monitor, not just role-assigned ones (see
         # MODE_BEGIN_MARKER's own comment).
-        rates_by_monitor = body.get("rates") or {}
-        chosen_rates = {}
+        modes_by_monitor = body.get("modes") or {}
+        chosen_modes = {}
         for mon in self.monitors:
-            rate = rates_by_monitor.get(mon["name"])
-            if rate == PREFERRED_RATE:
-                chosen_rates[mon["name"]] = PREFERRED_RATE
-            else:
-                chosen_rates[mon["name"]] = float(rate) if rate is not None else current_rate_of(mon)
+            mode = modes_by_monitor.get(mon["name"])
+            if mode != PREFERRED_RATE and mode not in modes_for(mon):
+                mode = current_mode_of(mon)
+            chosen_modes[mon["name"]] = mode
         try:
             save_marker_block(
                 MODE_BEGIN_MARKER,
                 MODE_END_MARKER,
-                build_monitor_mode_lines(self.monitors, chosen_rates),
+                build_monitor_mode_lines(self.monitors, chosen_modes),
             )
         except OSError as exc:
             return {"error": f"ERROR saving hyprland.conf: {exc}"}
@@ -1286,7 +1291,7 @@ class App:
             return {"error": f"ERROR: {exc}"}
 
         table_mon = next((m for m in self.monitors if m["name"] == role_to_monitor.get("Table")), None)
-        table_line = build_monitor_mode_lines([table_mon], chosen_rates)[0] if table_mon else None
+        table_line = build_monitor_mode_lines([table_mon], chosen_modes)[0] if table_mon else None
         # What VPX and VPinFE were set up for until now (sync_app_rotation).
         previous_rotation = parse_table_rotation()
         try:
