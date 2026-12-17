@@ -21,17 +21,15 @@
 # config already grants DRM/seat access to `video`-group members, no
 # root required.
 #
-# VPXConfig and vpinos-config (cabinet configuration -- monitor
-# roles/refresh rates, VPinball Mode, Rendering Options, Cabinet
-# Autofit/Screen Dimensions/Full DMD) are both local web servers (the
-# UI opens in a windowed Chrome, not the fullscreen kiosk one -- see
-# vpinos-launch's hypr_config case arm) that each spawn and own their own
-# Chrome process once vpinos-launch starts them (vpxconfig via its
-# --open-chrome flag; vpinos-config always, since it needs Hyprland
-# running for its hyprctl calls, same as any other graphical client
-# here). Each is vpinos-launch's actual client, so Quit in the page
-# closes the browser window too, and plain vpinos-launch client/exit-code
-# handling is all that's needed.
+# vpinos-config (cabinet configuration -- monitor roles/modes, VPinball
+# Mode, Rendering Options, Cabinet Autofit/Screen Dimensions) is a local
+# web server (the UI opens in a windowed Chrome, not the fullscreen kiosk
+# one -- see vpinos-launch's hypr_config case arm) that spawns and owns
+# its own Chrome process once vpinos-launch starts it, since it needs
+# Hyprland running for its hyprctl calls. It is vpinos-launch's actual
+# client, so Quit in the page closes the browser window too, and plain
+# vpinos-launch client/exit-code handling is all that's needed. (VPXConfig
+# worked the same way until core 1.1.61 dropped it from the menu.)
 
 log() {
     echo "$(date -Is): menu: $*" >>/var/log/vpinos-menu.log
@@ -304,11 +302,6 @@ action_network() {
     log "selected setup/network-settings"
     sudo nmtui
     log "nmtui exited $?"
-}
-
-action_vpxconfig() {
-    log "selected setup/vpxconfig"
-    launch vpxconfig /usr/bin/vpxconfig --open-chrome
 }
 
 # Setup/Configuration > VPX > Capture Media: vpinos-capture-media records

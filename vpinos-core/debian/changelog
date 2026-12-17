@@ -1,3 +1,13 @@
+vpinos-core (1.1.61) trixie; urgency=medium
+
+  * VPXConfig is removed from the menu and is no longer required. VPinOS
+    Configuration covers the cabinet settings it was used for. Setup/
+    Configuration > VPX now lists VPX Addon Plugins, VR, Capture Media
+    and VPXMedia as 1 to 4. On an existing cabinet the vpxconfig package
+    stays installed until it's removed with sudo apt remove vpxconfig.
+
+ -- Superhac <superhac007@gmail.com>  Thu, 17 Dec 2026 11:01:39 -0600
+
 vpinos-core (1.1.60) trixie; urgency=medium
 
   * Setup > VPinFE > VPinFE Manager shows where to open VPinFE's web

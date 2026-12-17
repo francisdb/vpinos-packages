@@ -401,20 +401,18 @@ setup_vpx_submenu() {
         print_logo
         echo "  Setup/Configuration > VPX"
         echo "=============================="
-        echo "1) VPXConfig (Advanced VPinball Configuration)"
-        echo "2) VPX Addon Plugins"
-        echo "3) VR"
-        echo "4) Capture Media"
-        echo "5) VPXMedia"
+        echo "1) VPX Addon Plugins"
+        echo "2) VR"
+        echo "3) Capture Media"
+        echo "4) VPXMedia"
         echo "q) Back"
         echo "=============================="
         choose
         case "$choice" in
-            1) action_vpxconfig ;;
-            2) vpx_plugins_submenu ;;
-            3) vr_submenu ;;
-            4) capture_media_submenu ;;
-            5) vpxmedia_submenu ;;
+            1) vpx_plugins_submenu ;;
+            2) vr_submenu ;;
+            3) capture_media_submenu ;;
+            4) vpxmedia_submenu ;;
             q|Q) return ;;
             *) invalid ;;
         esac

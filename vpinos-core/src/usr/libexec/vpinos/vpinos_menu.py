@@ -943,7 +943,7 @@ class SetupScreen(MenuScreen):
             Item("1", "VPinOS", self.open(SetupVpinosScreen),
                  help="Screens, console rotation, GPU driver, network, what starts at boot."),
             Item("2", "VPX", self.open(SetupVpxScreen),
-                 help="Visual Pinball: VPXConfig, the optional addon plugins, VR, Capture Media, VPXMedia."),
+                 help="Visual Pinball: the optional addon plugins, VR, Capture Media, VPXMedia."),
             Item("3", "VPinFE", self.open(SetupVpinfeScreen),
                  help="VPinFE's button and controller mapping."),
             SEPARATOR,
@@ -991,14 +991,12 @@ class SetupVpxScreen(MenuScreen):
 
     def items(self) -> list[Optional[Item]]:
         return [
-            Item("1", "VPXConfig", self.terminal("vpxconfig"),
-                 help="Advanced VPinball configuration (VPinballX.ini)."),
-            Item("2", "VPX Addon Plugins", self.open(VpxPluginsScreen),
+            Item("1", "VPX Addon Plugins", self.open(VpxPluginsScreen),
                  help="Optional Visual Pinball plugins, such as the QR scanner plugin."),
-            Item("3", "VR", self.open(VrScreen), help="Play in a VR headset over WiVRn."),
-            Item("4", "Capture Media", self.open(CaptureMediaScreen),
+            Item("2", "VR", self.open(VrScreen), help="Play in a VR headset over WiVRn."),
+            Item("3", "Capture Media", self.open(CaptureMediaScreen),
                  help="Record each table's attract mode as frontend videos and stills."),
-            Item("5", "VPXMedia", self.open(VpxMediaScreen),
+            Item("4", "VPXMedia", self.open(VpxMediaScreen),
                  help="Wheels, logos, game info and more from the VPXMedia library (media.vpinplay.com)."),
             SEPARATOR,
             self.back_item(),
