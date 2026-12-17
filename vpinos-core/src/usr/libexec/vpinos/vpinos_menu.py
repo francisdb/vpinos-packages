@@ -124,6 +124,36 @@ def gpu_driver() -> str:
     return read("/etc/vpinos/gpu-driver", "default")
 
 
+# Written once the menu has opened GPU Driver by itself at startup, so it
+# only does that once. Lost on reboot with a live session that doesn't
+# save settings, like the driver choice itself.
+GPU_DRIVER_ASKED = os.path.expanduser("~/.local/state/vpinos/gpu-driver-asked")
+
+
+def has_nvidia_gpu() -> bool:
+    """An NVIDIA display controller (PCI class 0x03), not just its HDMI
+    audio function."""
+    for dev in glob.glob("/sys/bus/pci/devices/*"):
+        if read(os.path.join(dev, "vendor")) == "0x10de" and read(os.path.join(dev, "class")).startswith("0x03"):
+            return True
+    return False
+
+
+def ask_gpu_driver_first() -> bool:
+    """An NVIDIA card still on the default open-source driver, not asked
+    before: the screens can stay black or go blank (the installer, a
+    console restart) until the NVIDIA driver is picked."""
+    if gpu_driver() != "default" or os.path.exists(GPU_DRIVER_ASKED) or not has_nvidia_gpu():
+        return False
+    try:
+        os.makedirs(os.path.dirname(GPU_DRIVER_ASKED), exist_ok=True)
+        with open(GPU_DRIVER_ASKED, "w"):
+            pass
+    except OSError:
+        pass
+    return True
+
+
 def boot_mode() -> str:
     return read("/etc/vpinos/boot-mode", "menu")
 
@@ -1066,6 +1096,13 @@ class GpuDriverScreen(ChoiceScreen):
         return gpu_driver()
 
 
+class FirstGpuDriverScreen(GpuDriverScreen):
+    """GPU Driver, opened by the menu itself at startup (ask_gpu_driver_first)."""
+    info_text = ("This computer has an NVIDIA graphics card. Pick its driver before anything else: "
+                 "with the open-source default, most NVIDIA cards show a black or blank screen "
+                 "in the installer and the other programs.")
+
+
 class BootModeScreen(ChoiceScreen):
     # To add a program here, see the `manage-boot-programs` skill in
     # notes/skills/: this list, the classic menu's, the action, the
@@ -1588,7 +1625,11 @@ class VpinosMenu(App):
         self.remote = RemoteSocket(self)
 
     def on_mount(self) -> None:
-        self.push_screen(MainScreen())
+        main = MainScreen()
+        self.push_screen(main)
+        if ask_gpu_driver_first():
+            log("NVIDIA card on the default driver: opening GPU Driver")
+            self.push_screen(FirstGpuDriverScreen(main.path))
         if not os.environ.get("SSH_CONNECTION"):
             self.remote.start(asyncio.get_running_loop())
         if self.boot_shutdown:
