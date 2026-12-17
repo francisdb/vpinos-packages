@@ -186,14 +186,88 @@ def remote_control() -> str:
     return value if value in ("on", "off") else "off"
 
 
-def remote_control_addresses() -> list[str]:
-    """Where a phone opens the remote: http://<ip>:7777 for every IPv4
-    address that isn't loopback (the actions' remote_control_addresses)."""
-    return [
-        f"http://{ip}:{REMOTE_PORT}"
-        for ip in output("hostname", "-I").split()
-        if re.fullmatch(r"\d+(\.\d+){3}", ip) and not ip.startswith("127.")
-    ]
+VPINFE_JSON = os.path.expanduser("~/.config/vpinfe/vpinfe.json")
+
+
+def vpinfe_port() -> int:
+    try:
+        with open(VPINFE_JSON) as f:
+            return int(json.load(f).get("settings", {}).get("network", {}).get("http_port") or 8001)
+    except (OSError, ValueError, AttributeError, TypeError):
+        return 8001
+
+
+def vpinfe_running() -> bool:
+    """VPinFE serves its Manager itself, so it's there only while VPinFE runs."""
+    try:
+        with socket.create_connection(("127.0.0.1", vpinfe_port()), timeout=1):
+            return True
+    except OSError:
+        return False
+
+
+def vpinfe_manager_urls() -> tuple[list[str], str]:
+    """Where another device opens VPinFE's web Manager while VPinFE runs:
+    (urls, problem). The cabinet's mDNS name first when avahi answers for
+    it, then every IPv4 address. Port and reach from vpinfe.json's
+    settings.network (VPinFE's defaults when it's missing)."""
+    try:
+        with open(VPINFE_JSON) as f:
+            network = json.load(f).get("settings", {}).get("network", {})
+    except (OSError, ValueError, AttributeError):
+        network = {}
+    if network.get("http_bind") == "127.0.0.1":
+        return [], "VPinFE only accepts connections from this cabinet (Reachable From: This Device Only)."
+    urls = cabinet_urls(network.get("http_port") or 8001)
+    return urls, "" if urls else "No network connection yet."
+
+
+def cabinet_urls(port) -> list[str]:
+    """http://<cabinet>:<port> for another device on the network: the
+    mDNS name first when avahi answers for it, then every IPv4 address.
+    Empty without a network connection."""
+    ips = [ip for ip in output("hostname", "-I").split()
+           if re.fullmatch(r"\d+(\.\d+){3}", ip) and not ip.startswith("127.")]
+    if not ips:
+        return []
+    urls = []
+    if os.path.exists("/run/avahi-daemon/socket"):
+        urls.append(f"http://{socket.gethostname()}.local:{port}")
+    return urls + [f"http://{ip}:{port}" for ip in ips]
+
+
+def show_address(app: App, message: str, urls: list[str]) -> None:
+    """The message, the addresses and a QR code of the first one. The
+    .local name when there is one: some phone cameras (Nothing Phone 2)
+    offer to open only addresses with a name, and show a bare IP address
+    as plain text."""
+    message += "\n\n" + "\n".join(urls)
+    qr = qr_text(urls[0])
+    app.push_screen(QrMessageScreen(message, qr) if qr else MessageScreen(message))
+
+
+def qr_text(data: str) -> Optional[Text]:
+    """A QR code drawn with half blocks, dark on light with the quiet zone
+    the standard asks for, so phone cameras read it on any terminal
+    colours. None without python3-segno."""
+    try:
+        import segno
+    except ImportError:
+        return None
+    quiet = 2
+    matrix = segno.make(data, error="m", micro=False).matrix
+    rows = ([bytearray(len(matrix[0]) + 2 * quiet)] * quiet
+            + [bytearray(quiet) + bytearray(r) + bytearray(quiet) for r in matrix]
+            + [bytearray(len(matrix[0]) + 2 * quiet)] * quiet)
+    if len(rows) % 2:
+        rows.append(bytearray(len(rows[0])))
+    lines = []
+    for top, bottom in zip(rows[0::2], rows[1::2]):
+        line = Text()
+        for t, b in zip(top, bottom):
+            line.append("▀", style=f"{'black' if t else 'white'} on {'black' if b else 'white'}")
+        lines.append(line)
+    return Text("\n").join(lines)
 
 
 @dataclass
@@ -684,6 +758,23 @@ class MessageScreen(ModalScreen[None]):
         self.dismiss()
 
 
+class QrMessageScreen(MessageScreen):
+    """A message with a QR code under it, for an address to open on a
+    phone. The remote shows the message alone."""
+
+    def __init__(self, message: str, qr: Text) -> None:
+        super().__init__(message)
+        self.qr = qr
+
+    def compose(self) -> ComposeResult:
+        with Vertical(classes="dialog"):
+            yield Static(self.message, classes="question")
+            with Center():
+                yield Static(self.qr, classes="qr")
+            with Horizontal(classes="buttons"):
+                yield Button("OK", id="ok", variant="primary")
+
+
 class ShutdownCountdownScreen(MessageScreen):
     """Shutdown on exit's countdown, over the main menu when the profile
     script starts it with VPINOS_BOOT_SHUTDOWN=1. Dismissed with True at 0
@@ -981,9 +1072,26 @@ class SetupVpinfeScreen(MenuScreen):
         return [
             Item("1", "VPinFE Map Controls", self.terminal("vpinfe-map-controls"),
                  help="Map your buttons and controller in VPinFE."),
+            Item("2", "VPinFE Manager", self.show_manager,
+                 help="The address of VPinFE's settings and table manager, to open on a phone or computer."),
             SEPARATOR,
             self.back_item(),
         ]
+
+    def show_manager(self) -> None:
+        urls, problem = vpinfe_manager_urls()
+        if not urls:
+            self.app.push_screen(MessageScreen(problem))
+            return
+        if vpinfe_running():
+            message = "Open VPinFE's Manager on a phone or computer on the same network:"
+        else:
+            message = ("VPinFE isn't running, and its Manager only opens while it is.\n"
+                       "1. Scan the code or note the address below.\n"
+                       "2. Start VPinFE (Frontends > VPinFE).\n"
+                       "3. Open or reload the page on your phone or computer. "
+                       "The first time, type the sign-in code VPinFE shows on the cabinet.")
+        show_address(self.app, message, urls)
 
 
 class MonitorPickScreen(MenuScreen):
@@ -1077,10 +1185,21 @@ class RemoteControlScreen(ChoiceScreen):
     def info(self) -> str:
         if self.current_value() != "on":
             return "A phone on the same network can work this menu, and shut down or reboot the cabinet. No password: anyone on the network can use it."
-        addresses = remote_control_addresses()
-        if not addresses:
+        urls = cabinet_urls(REMOTE_PORT)
+        if not urls:
             return "On. No network connection yet."
-        return "On. Open on your phone: " + "  ".join(addresses)
+        return "On. Open on your phone: " + "  ".join(urls)
+
+    def items(self) -> list[Optional[Item]]:
+        items = super().items()
+        urls = cabinet_urls(REMOTE_PORT) if self.current_value() == "on" else []
+        if urls:
+            items[len(self.choices):len(self.choices)] = [
+                SEPARATOR,
+                Item("c", "Show QR code", lambda: show_address(self.app, "Open the remote on your phone:", urls),
+                     help="The remote's address as a QR code, to scan with the phone."),
+            ]
+        return items
 
 
 class GpuDriverScreen(ChoiceScreen):
@@ -1597,6 +1716,10 @@ class VpinosMenu(App):
         width: 100%;
         content-align: center middle;
         text-align: center;
+    }
+    .qr {
+        width: auto;
+        margin-top: 1;
     }
     .buttons {
         width: 100%;
