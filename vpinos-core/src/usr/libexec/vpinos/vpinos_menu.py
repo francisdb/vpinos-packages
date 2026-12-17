@@ -166,6 +166,56 @@ def remote_control_addresses() -> list[str]:
     ]
 
 
+VPINFE_JSON = os.path.expanduser("~/.config/vpinfe/vpinfe.json")
+
+
+def vpinfe_manager_urls() -> tuple[list[str], str]:
+    """Where another device opens VPinFE's web Manager while VPinFE runs:
+    (urls, problem). The cabinet's mDNS name first when avahi answers for
+    it, then every IPv4 address. Port and reach from vpinfe.json's
+    settings.network (VPinFE's defaults when it's missing)."""
+    try:
+        with open(VPINFE_JSON) as f:
+            network = json.load(f).get("settings", {}).get("network", {})
+    except (OSError, ValueError, AttributeError):
+        network = {}
+    port = str(network.get("http_port") or 8001)
+    if network.get("http_bind") == "127.0.0.1":
+        return [], "VPinFE only accepts connections from this cabinet (Reachable From: This Device Only)."
+    ips = [ip for ip in output("hostname", "-I").split()
+           if re.fullmatch(r"\d+(\.\d+){3}", ip) and not ip.startswith("127.")]
+    if not ips:
+        return [], "No network connection yet."
+    urls = []
+    if os.path.exists("/run/avahi-daemon/socket"):
+        urls.append(f"http://{socket.gethostname()}.local:{port}")
+    return urls + [f"http://{ip}:{port}" for ip in ips], ""
+
+
+def qr_text(data: str) -> Optional[Text]:
+    """A QR code drawn with half blocks, dark on light with the quiet zone
+    the standard asks for, so phone cameras read it on any terminal
+    colours. None without python3-segno."""
+    try:
+        import segno
+    except ImportError:
+        return None
+    quiet = 2
+    matrix = segno.make(data, error="m", micro=False).matrix
+    rows = ([bytearray(len(matrix[0]) + 2 * quiet)] * quiet
+            + [bytearray(quiet) + bytearray(r) + bytearray(quiet) for r in matrix]
+            + [bytearray(len(matrix[0]) + 2 * quiet)] * quiet)
+    if len(rows) % 2:
+        rows.append(bytearray(len(rows[0])))
+    lines = []
+    for top, bottom in zip(rows[0::2], rows[1::2]):
+        line = Text()
+        for t, b in zip(top, bottom):
+            line.append("▀", style=f"{'black' if t else 'white'} on {'black' if b else 'white'}")
+        lines.append(line)
+    return Text("\n").join(lines)
+
+
 @dataclass
 class Monitor:
     name: str    # DRM connector name (DP-1), the same name Hyprland uses
@@ -654,6 +704,23 @@ class MessageScreen(ModalScreen[None]):
         self.dismiss()
 
 
+class QrMessageScreen(MessageScreen):
+    """A message with a QR code under it, for an address to open on a
+    phone. The remote shows the message alone."""
+
+    def __init__(self, message: str, qr: Text) -> None:
+        super().__init__(message)
+        self.qr = qr
+
+    def compose(self) -> ComposeResult:
+        with Vertical(classes="dialog"):
+            yield Static(self.message, classes="question")
+            with Center():
+                yield Static(self.qr, classes="qr")
+            with Horizontal(classes="buttons"):
+                yield Button("OK", id="ok", variant="primary")
+
+
 class ShutdownCountdownScreen(MessageScreen):
     """Shutdown on exit's countdown, over the main menu when the profile
     script starts it with VPINOS_BOOT_SHUTDOWN=1. Dismissed with True at 0
@@ -951,9 +1018,22 @@ class SetupVpinfeScreen(MenuScreen):
         return [
             Item("1", "VPinFE Map Controls", self.terminal("vpinfe-map-controls"),
                  help="Map your buttons and controller in VPinFE."),
+            Item("2", "VPinFE Manager", self.show_manager,
+                 help="The address of VPinFE's settings and table manager, to open on a phone or computer."),
             SEPARATOR,
             self.back_item(),
         ]
+
+    def show_manager(self) -> None:
+        urls, problem = vpinfe_manager_urls()
+        if not urls:
+            self.app.push_screen(MessageScreen(problem))
+            return
+        message = ("While VPinFE is running, open its Manager on a phone or computer "
+                   "on the same network:\n\n" + "\n".join(urls))
+        # The IP address in the code: not every phone resolves .local names.
+        qr = qr_text(urls[-1])
+        self.app.push_screen(QrMessageScreen(message, qr) if qr else MessageScreen(message))
 
 
 class MonitorPickScreen(MenuScreen):
@@ -1560,6 +1640,10 @@ class VpinosMenu(App):
         width: 100%;
         content-align: center middle;
         text-align: center;
+    }
+    .qr {
+        width: auto;
+        margin-top: 1;
     }
     .buttons {
         width: 100%;
