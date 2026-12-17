@@ -1,3 +1,14 @@
+vpinos-core (1.1.59) trixie; urgency=medium
+
+  * Install VPinOS: without an internet connection, the menu offers Network
+    Settings first. The installer needs the internet and has no network
+    setup of its own, so before this it stopped on its first page.
+  * Menu: on a computer with an NVIDIA graphics card still on the Default
+    driver, the menu opens GPU Driver once at startup, so the driver can
+    be picked before anything else.
+
+ -- Superhac <superhac007@gmail.com>  Thu, 17 Dec 2026 10:21:16 -0600
+
 vpinos-core (1.1.58) trixie; urgency=medium
 
   * VPinOS Configuration: the REFRESH RATE column is now a MODE list with
