@@ -156,16 +156,6 @@ def remote_control() -> str:
     return value if value in ("on", "off") else "off"
 
 
-def remote_control_addresses() -> list[str]:
-    """Where a phone opens the remote: http://<ip>:7777 for every IPv4
-    address that isn't loopback (the actions' remote_control_addresses)."""
-    return [
-        f"http://{ip}:{REMOTE_PORT}"
-        for ip in output("hostname", "-I").split()
-        if re.fullmatch(r"\d+(\.\d+){3}", ip) and not ip.startswith("127.")
-    ]
-
-
 VPINFE_JSON = os.path.expanduser("~/.config/vpinfe/vpinfe.json")
 
 
@@ -196,17 +186,34 @@ def vpinfe_manager_urls() -> tuple[list[str], str]:
             network = json.load(f).get("settings", {}).get("network", {})
     except (OSError, ValueError, AttributeError):
         network = {}
-    port = str(network.get("http_port") or 8001)
     if network.get("http_bind") == "127.0.0.1":
         return [], "VPinFE only accepts connections from this cabinet (Reachable From: This Device Only)."
+    urls = cabinet_urls(network.get("http_port") or 8001)
+    return urls, "" if urls else "No network connection yet."
+
+
+def cabinet_urls(port) -> list[str]:
+    """http://<cabinet>:<port> for another device on the network: the
+    mDNS name first when avahi answers for it, then every IPv4 address.
+    Empty without a network connection."""
     ips = [ip for ip in output("hostname", "-I").split()
            if re.fullmatch(r"\d+(\.\d+){3}", ip) and not ip.startswith("127.")]
     if not ips:
-        return [], "No network connection yet."
+        return []
     urls = []
     if os.path.exists("/run/avahi-daemon/socket"):
         urls.append(f"http://{socket.gethostname()}.local:{port}")
-    return urls + [f"http://{ip}:{port}" for ip in ips], ""
+    return urls + [f"http://{ip}:{port}" for ip in ips]
+
+
+def show_address(app: App, message: str, urls: list[str]) -> None:
+    """The message, the addresses and a QR code of the first one. The
+    .local name when there is one: some phone cameras (Nothing Phone 2)
+    offer to open only addresses with a name, and show a bare IP address
+    as plain text."""
+    message += "\n\n" + "\n".join(urls)
+    qr = qr_text(urls[0])
+    app.push_screen(QrMessageScreen(message, qr) if qr else MessageScreen(message))
 
 
 def qr_text(data: str) -> Optional[Text]:
@@ -1051,12 +1058,7 @@ class SetupVpinfeScreen(MenuScreen):
         else:
             message = ("VPinFE isn't running. Start it first (Frontends > VPinFE), then open "
                        "its Manager on a phone or computer on the same network:")
-        message += "\n\n" + "\n".join(urls)
-        # The .local name when there is one: some phone cameras (Nothing
-        # Phone 2) offer to open only addresses with a name, and show a
-        # bare IP address as plain text.
-        qr = qr_text(urls[0])
-        self.app.push_screen(QrMessageScreen(message, qr) if qr else MessageScreen(message))
+        show_address(self.app, message, urls)
 
 
 class MonitorPickScreen(MenuScreen):
@@ -1150,10 +1152,21 @@ class RemoteControlScreen(ChoiceScreen):
     def info(self) -> str:
         if self.current_value() != "on":
             return "A phone on the same network can work this menu, and shut down or reboot the cabinet. No password: anyone on the network can use it."
-        addresses = remote_control_addresses()
-        if not addresses:
+        urls = cabinet_urls(REMOTE_PORT)
+        if not urls:
             return "On. No network connection yet."
-        return "On. Open on your phone: " + "  ".join(addresses)
+        return "On. Open on your phone: " + "  ".join(urls)
+
+    def items(self) -> list[Optional[Item]]:
+        items = super().items()
+        urls = cabinet_urls(REMOTE_PORT) if self.current_value() == "on" else []
+        if urls:
+            items[len(self.choices):len(self.choices)] = [
+                SEPARATOR,
+                Item("c", "Show QR code", lambda: show_address(self.app, "Open the remote on your phone:", urls),
+                     help="The remote's address as a QR code, to scan with the phone."),
+            ]
+        return items
 
 
 class GpuDriverScreen(ChoiceScreen):
