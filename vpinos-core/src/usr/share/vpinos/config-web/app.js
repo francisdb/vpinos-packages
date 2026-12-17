@@ -38,6 +38,7 @@ function draftFromState(state) {
     roles,
     rates,
     tableRotation: state.tableRotation,
+    tableRotationScope: state.tableRotationScope,
     vpinballMode: state.vpinballMode,
     cabinetAutofitMode: state.cabinetAutofitMode,
     screenFields: { ...state.screenFields },
@@ -120,10 +121,15 @@ function tableRotationSection() {
   return h("div", { class: "card section" },
     h("div", { class: "section-title" }, "Table Screen Rotation"),
     h("p", { class: "muted", style: "margin:0 4px 10px;" },
-      "Portrait mode for the monitor assigned the Table role. Applies to everything except " +
-      "VPinball and VPinFE, which rotate the playfield themselves. Text console: Setup/Configuration > VPinOS > Console Rotation in the menu."),
+      "Portrait mode for the monitor assigned the Table role. " +
+      "Text console: Setup/Configuration > VPinOS > Console Rotation in the menu."),
     meta.tableRotationOptions.map((opt) =>
-      optionRow(opt, draft.tableRotation, (v) => { draft.tableRotation = v; }, "tableRotation")));
+      optionRow(opt, draft.tableRotation, (v) => { draft.tableRotation = v; }, "tableRotation")),
+    draft.tableRotation ? [
+      h("div", { class: "option-name", style: "margin:14px 4px 6px;" }, "Rotate for"),
+      ...meta.tableRotationScopeOptions.map((opt) =>
+        optionRow(opt, draft.tableRotationScope, (v) => { draft.tableRotationScope = v; }, "tableRotationScope")),
+    ] : null);
 }
 
 function modeSection() {

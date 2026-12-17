@@ -113,12 +113,26 @@ TABLE_ROTATION_OPTIONS = [
     (3, "90° Right",
         "Rotates the Table screen 90° clockwise, for a screen mounted the other way round."),
 ]
+# Which sessions get the rotation. "all" adds VPinball and VPinFE: they
+# then see an ordinary portrait screen and the mouse and touch input
+# follow it. VPinball's Window view mode already picks its rotation from
+# the screen's shape; VPinFE's own playfield rotation comes on top of the
+# system's, so Save sets it to 0. Saved as `apply_to = all` in
+# TABLE_ROTATION_CONF.
+TABLE_ROTATION_SCOPE_OPTIONS = [
+    ("others", "Everything except VPinball and VPinFE",
+        "VPinball and VPinFE see the screen unrotated and rotate the playfield themselves, "
+        "set in each of them."),
+    ("all", "Every app, VPinball and VPinFE too",
+        "VPinball and VPinFE see a portrait screen, and the mouse follows it. "
+        "Save sets VPinFE's own playfield rotation to 0."),
+]
 TABLE_ROTATION_CONF = "/etc/vpinos/table-rotation.conf"
 TABLE_ROTATION_HEADER = (
     "# Written by vpinos-config's Save (Table Screen Rotation) -- don't edit by hand.\n"
     "# vpinos-launch applies these lines (hyprctl keyword monitor) to every session\n"
-    "# except VPinball and VPinFE, which rotate the playfield themselves.\n"
-    "# No monitor line means no rotation.\n"
+    "# except VPinball and VPinFE, which rotate the playfield themselves, unless\n"
+    "# `apply_to = all` is set. No monitor line means no rotation.\n"
 )
 
 VPX_BINARY = "/opt/vpinball/VPinballX_BGFX"
@@ -580,13 +594,25 @@ def parse_table_rotation():
     return 0
 
 
-def save_table_rotation(mode_line, transform):
+def parse_table_rotation_scope():
+    try:
+        with open(TABLE_ROTATION_CONF) as f:
+            content = f.read()
+    except OSError:
+        return "others"
+    m = re.search(r"^\s*apply_to\s*=\s*(\S+)\s*$", content, re.MULTILINE)
+    return "all" if m and m.group(1) == "all" else "others"
+
+
+def save_table_rotation(mode_line, transform, scope="others"):
     # mode_line: the Table monitor's line from build_monitor_mode_lines()
     # (so it carries the same resolution/refresh rate), or None. Width
     # and height stay the panel's native mode -- hyprctl reports them
     # unrotated, and Hyprland swaps them itself once the transform applies.
     content = TABLE_ROTATION_HEADER
     if mode_line and transform:
+        if scope == "all":
+            content += "apply_to = all\n"
         content += f"{mode_line}, transform, {transform}\n"
     with open(TABLE_ROTATION_CONF, "w") as f:
         f.write(content)
@@ -831,6 +857,25 @@ def save_vpinball_settings(
         mark_max_prerendered_frames_set()
 
 
+def save_vpinfe_unrotated():
+    # The Table screen is rotated for VPinFE too (rotation scope "all"),
+    # and VPinFE's playfield rotation comes on top of the system's. Only
+    # once VPinFE has made vpinfe.json.
+    if not os.path.exists(VPINFE_JSON_PATH):
+        return
+    with open(VPINFE_JSON_PATH) as f:
+        data = json.load(f)
+    playfield = data.get("settings", {}).get("windows", {}).get("playfield")
+    if not isinstance(playfield, dict) or playfield.get("rotation") in (None, "0"):
+        return
+    playfield["rotation"] = "0"
+    tmp = VPINFE_JSON_PATH + ".vpinos-config.tmp"
+    with open(tmp, "w") as f:
+        json.dump(data, f, indent=2)
+        f.write("\n")
+    os.replace(tmp, VPINFE_JSON_PATH)
+
+
 def save_vpinfe_settings(role_to_monitor, id_by_monitor):
     # Only called with more than one monitor detected -- with a single
     # screen everything already renders there regardless of these ids,
@@ -1045,6 +1090,9 @@ class App:
             "tableRotationOptions": [
                 {"value": v, "name": n, "description": d} for v, n, d in TABLE_ROTATION_OPTIONS
             ],
+            "tableRotationScopeOptions": [
+                {"value": v, "name": n, "description": d} for v, n, d in TABLE_ROTATION_SCOPE_OPTIONS
+            ],
             "identSeconds": IDENT_SECONDS,
             "cabinetAutofitOptions": [
                 {"value": v, "name": n, "description": d} for v, n, d in CABINET_AUTOFIT_OPTIONS
@@ -1097,6 +1145,7 @@ class App:
         return {
             "monitors": monitors,
             "tableRotation": table_rotation,
+            "tableRotationScope": parse_table_rotation_scope(),
             "vpinballMode": parse_existing_vpinball_mode(),
             "cabinetAutofitMode": parse_existing_cabinet_autofit_mode(),
             "screenFields": {key: parse_existing_screen_field(key) for key, _, _ in SCREEN_DIMENSION_FIELDS},
@@ -1162,6 +1211,10 @@ class App:
             return {"error": f"ERROR: invalid Table rotation {table_rotation!r}."}
         if table_rotation and "Table" not in role_to_monitor:
             return {"error": "ERROR: Table Screen Rotation needs a monitor assigned the Table role."}
+        table_rotation_scope = body.get("tableRotationScope") or "others"
+        if table_rotation_scope not in {v for v, _, _ in TABLE_ROTATION_SCOPE_OPTIONS}:
+            return {"error": f"ERROR: invalid Table rotation scope {table_rotation_scope!r}."}
+        rotate_all = bool(table_rotation) and table_rotation_scope == "all"
 
         lines = build_workspace_lines(role_to_monitor)
         try:
@@ -1196,7 +1249,7 @@ class App:
         table_mon = next((m for m in self.monitors if m["name"] == role_to_monitor.get("Table")), None)
         table_line = build_monitor_mode_lines([table_mon], chosen_rates)[0] if table_mon else None
         try:
-            save_table_rotation(table_line, table_rotation)
+            save_table_rotation(table_line, table_rotation, table_rotation_scope)
         except OSError as exc:
             return {"error": f"Saved hyprland.conf, but ERROR saving {TABLE_ROTATION_CONF}: {exc}"}
 
@@ -1218,6 +1271,8 @@ class App:
             id_by_monitor = {mon["name"]: mon["id"] for mon in self.monitors}
             try:
                 saved += " and " + save_vpinfe_settings(role_to_monitor, id_by_monitor)
+                if rotate_all:
+                    save_vpinfe_unrotated()
             except (OSError, RuntimeError, ValueError) as exc:
                 return {"error": f"Saved {saved}, but ERROR saving VPinFE's settings: {exc}"}
 

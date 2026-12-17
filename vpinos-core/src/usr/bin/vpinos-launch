@@ -217,14 +217,17 @@ find_hypr_instance() {
 # before the client starts. Every client except VPinball and VPinFE
 # (vpinfe-gamepadtest is VPinFE too) -- those rotate the playfield
 # themselves, so they must see the screen unrotated, which is why this
-# isn't in either Hyprland config file. Runs inside launch_client(),
+# isn't in either Hyprland config file -- unless the file says
+# `apply_to = all`: then they get it too and rotate nothing themselves. Runs inside launch_client(),
 # a sibling of the `exec Hyprland` below, so it has to find Hyprland's
 # IPC socket itself (same as vpinos-config's ensure_instance_signature()).
 apply_table_rotation() {
-    case "$client_name" in
-        vpinball | vpinfe | vpinfe-gamepadtest) return 0 ;;
-    esac
     rotation_conf=/etc/vpinos/table-rotation.conf
+    case "$client_name" in
+        vpinball | vpinfe | vpinfe-gamepadtest)
+            grep -qE '^[[:space:]]*apply_to[[:space:]]*=[[:space:]]*all[[:space:]]*$' "$rotation_conf" 2>/dev/null || return 0
+            ;;
+    esac
     lines=$(sed -n 's/^[[:space:]]*monitor[[:space:]]*=[[:space:]]*//p' "$rotation_conf" 2>/dev/null | tr -d ' ')
     [ -n "$lines" ] || return 0
     HYPRLAND_INSTANCE_SIGNATURE=$(find_hypr_instance) || {
