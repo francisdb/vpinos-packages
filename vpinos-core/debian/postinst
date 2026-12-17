@@ -141,6 +141,26 @@ EOF
 
             setup_vpinfe
 
+            # Table Screen Rotation for every program (core 1.1.57):
+            # vpinos-launch now rotates the Table screen for Visual
+            # Pinball and VPinFE too. Cabinets that set a rotation
+            # before this still have VPX and VPinFE turning the playfield
+            # themselves, which would turn it a second time, so their own
+            # rotation is set to 0 here -- as `vpinos`, so the files keep
+            # their owner. Nothing without a saved rotation. Once, ever
+            # (stamped like seed); a failure is only reported, and the
+            # next Save in VPinOS Configuration does the same.
+            if [ ! -e "$STAMPS/table-rotation-all-programs" ]; then
+                home=$(getent passwd vpinos | cut -d: -f6)
+                if [ -d "$home" ] && grep -q 'transform' /etc/vpinos/table-rotation.conf 2>/dev/null; then
+                    runuser -u vpinos -- env HOME="$home" \
+                        python3 -B /usr/bin/vpinos-config --sync-table-rotation \
+                        || echo "vpinos-core: couldn't set VPX's and VPinFE's playfield rotation to 0 -- Save in VPinOS Configuration does it" >&2
+                fi
+                mkdir -p "$STAMPS"
+                touch "$STAMPS/table-rotation-all-programs"
+            fi
+
             # The menu, launcher and fetch service append to these as
             # `vpinos`; a non-root process can append to an existing
             # writable file in /var/log but can't create one there.

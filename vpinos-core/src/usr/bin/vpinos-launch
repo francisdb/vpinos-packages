@@ -214,16 +214,18 @@ find_hypr_instance() {
 # Table Screen Rotation (portrait mode, set in vpinos-config): applies
 # the Table monitor's rotated `monitor = ...` line from
 # /etc/vpinos/table-rotation.conf to this Hyprland session, via hyprctl,
-# before the client starts. Every client except VPinball and VPinFE
-# (vpinfe-gamepadtest is VPinFE too) -- those rotate the playfield
-# themselves, so they must see the screen unrotated, which is why this
-# isn't in either Hyprland config file. Runs inside launch_client(),
-# a sibling of the `exec Hyprland` below, so it has to find Hyprland's
-# IPC socket itself (same as vpinos-config's ensure_instance_signature()).
+# before the client starts. Every client, VPinball and VPinFE included
+# (core 1.1.57): they see an ordinary portrait screen and don't rotate
+# anything themselves -- vpinos-config's Save sets VPX's
+# ViewCabRotation and VPinFE's playfield rotation to 0 to match. Before
+# 1.1.57 VPinball and VPinFE were left unrotated to turn the picture
+# themselves, which put the mouse on the wrong axis, captured playfield
+# media upside down on screens mounted the other way, and let a table's
+# own cabinet rotation override the cabinet's. Runs inside
+# launch_client(), a sibling of the `exec Hyprland` below, so it has to
+# find Hyprland's IPC socket itself (same as vpinos-config's
+# ensure_instance_signature()).
 apply_table_rotation() {
-    case "$client_name" in
-        vpinball | vpinfe | vpinfe-gamepadtest) return 0 ;;
-    esac
     rotation_conf=/etc/vpinos/table-rotation.conf
     lines=$(sed -n 's/^[[:space:]]*monitor[[:space:]]*=[[:space:]]*//p' "$rotation_conf" 2>/dev/null | tr -d ' ')
     [ -n "$lines" ] || return 0

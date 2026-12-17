@@ -94,32 +94,47 @@ MODE_END_MARKER = "# END vpinos-monitor-modes"
 # not user-configurable, just which role goes on which workspace.
 ROLE_WORKSPACE = {"Table": 1, "Backglass": 2, "DMD": 3}
 
-# OS-level portrait mode for the Table monitor only, for every session
-# EXCEPT VPinball and VPinFE -- those rotate the playfield themselves, so
-# they must see the screen unrotated. That's why the rotation is NOT a
-# `transform` on hyprland.conf's mode lines (VPinball/VPinFE's own kiosk
-# config): Save writes the Table monitor's rotated `monitor = ...` line to
-# TABLE_ROTATION_CONF instead, and vpinos-launch applies it (`hyprctl
-# keyword monitor`) to every other client -- this tool, VPXConfig, the
-# installer, System Info, etc. -- before starting it. Every other monitor
-# always stays unrotated. Values follow wl_output_transform (1 = 90°
-# counter-clockwise, 3 = 270° counter-clockwise, i.e. 90° clockwise).
+# OS-level portrait mode for the Table monitor only, for every session,
+# VPinball and VPinFE included (core 1.1.57; before that those two were
+# left unrotated to turn the playfield themselves -- see vpinos-launch's
+# apply_table_rotation() for what that broke). Save writes the Table
+# monitor's rotated `monitor = ...` line to TABLE_ROTATION_CONF, and
+# vpinos-launch applies it (`hyprctl keyword monitor`) before starting
+# any client. It is still not a `transform` on hyprland.conf's mode
+# lines: this tool reads the monitors' native, unrotated modes from a
+# session where hyprland.conf alone is in force, and 1.1.5 cabinets with
+# a transform there get it moved by the next Save (see state()). Save
+# also turns VPX's and VPinFE's own playfield rotation to 0, so they
+# don't rotate an already-portrait screen again (sync_app_rotation).
+# Every other monitor always stays unrotated. Values follow
+# wl_output_transform (1 = 90° counter-clockwise, 3 = 270°
+# counter-clockwise, i.e. 90° clockwise).
 # Value, display name, description.
 TABLE_ROTATION_OPTIONS = [
     (0, "Off (Landscape)",
-        "No OS rotation -- the usual setup for a landscape screen lying in the cabinet."),
+        "No OS rotation. Visual Pinball and VPinFE rotate the playfield themselves "
+        "(VPX: each table's own cabinet rotation, unless ViewCabRotation is set)."),
     (1, "90° Left",
-        "Rotates the Table screen 90° counter-clockwise. The usual choice for portrait mode."),
+        "Rotates the Table screen 90° counter-clockwise for every program. The usual choice "
+        "for a cabinet."),
     (3, "90° Right",
-        "Rotates the Table screen 90° clockwise, for a screen mounted the other way round."),
+        "Rotates the Table screen 90° clockwise for every program, for a screen mounted the "
+        "other way round."),
 ]
 TABLE_ROTATION_CONF = "/etc/vpinos/table-rotation.conf"
 TABLE_ROTATION_HEADER = (
     "# Written by vpinos-config's Save (Table Screen Rotation) -- don't edit by hand.\n"
-    "# vpinos-launch applies these lines (hyprctl keyword monitor) to every session\n"
-    "# except VPinball and VPinFE, which rotate the playfield themselves.\n"
-    "# No monitor line means no rotation.\n"
+    "# vpinos-launch applies these lines (hyprctl keyword monitor) to every session,\n"
+    "# Visual Pinball and VPinFE included. No monitor line means no rotation.\n"
 )
+# Turning the rotation back Off hands the playfield rotation back to VPX
+# and VPinFE: the same quarter turn the screen had, in their degrees.
+# Transform 1 (90° Left, the usual cabinet) matches VPX's usual cabinet
+# rotation of 270 -- the same direction most tables carry in their own
+# cabinet view.
+APP_ROTATION_FOR_TRANSFORM = {1: "270", 3: "90"}
+# The one-time move (postinst, core 1.1.57) of cabinets whose VPX and
+# VPinFE still rotate themselves: `vpinos-config --sync-table-rotation`.
 
 VPX_BINARY = "/opt/vpinball/VPinballX_BGFX"
 VPX_PREFDIR_HELPER = "/usr/libexec/vpinos/vpinos-vpx-prefdir"
@@ -598,6 +613,83 @@ def apply_table_rotation():
     # puts hyprland.conf's own unrotated mode lines back.
     for value in read_table_rotation_lines():
         hyprctl("keyword", "monitor", value.replace(" ", ""))
+
+
+def app_rotation_value(transform, previous):
+    # The playfield rotation VPX and VPinFE should have, as a string of
+    # degrees, or None to leave theirs alone. Rotated: "0", the screen is
+    # already portrait. Turned back Off: the quarter turn the screen had
+    # (APP_ROTATION_FOR_TRANSFORM), so they take the rotating over again.
+    # Off before and after: None -- their own settings are the user's.
+    if transform:
+        return "0"
+    return APP_ROTATION_FOR_TRANSFORM.get(previous)
+
+
+def sync_vpx_rotation(value):
+    # [TableOverride] ViewCabRotation: the global override of every
+    # table's own cabinet rotation (a table's own .ini still wins). Only
+    # an existing ini: VPX writes its defaults on its first start, and
+    # Save creates it first (ensure_vpinballx_ini). Returns whether it
+    # wrote.
+    if not os.path.exists(VPX_INI_PATH):
+        return False
+    with open(VPX_INI_PATH) as f:
+        content = f.read()
+    new = set_ini_value_in_section(content, "TableOverride", "ViewCabRotation", value)
+    if new != content:
+        with open(VPX_INI_PATH, "w") as f:
+            f.write(new)
+    return True
+
+
+def sync_vpinfe_rotation(value):
+    # VPinFE 3.0's windows.playfield: orientation is how the playfield is
+    # mounted (portrait in a cabinet, either way), rotation the quarter
+    # turn VPinFE applies itself -- 0 when the OS already turned the
+    # screen. vpinfe.json once VPinFE has made it, else the seeded
+    # vpinfe.ini (its first start converts that). Returns the file it
+    # wrote, or None when there's neither.
+    if os.path.exists(VPINFE_JSON_PATH):
+        with open(VPINFE_JSON_PATH) as f:
+            data = json.load(f)
+        if not isinstance(data, dict):
+            raise RuntimeError(f"{VPINFE_JSON_PATH} isn't a JSON object")
+        playfield = data.setdefault("settings", {}).setdefault("windows", {}).setdefault("playfield", {})
+        if playfield.get("orientation") == "portrait" and str(playfield.get("rotation")) == value:
+            return "vpinfe.json"
+        playfield["orientation"] = "portrait"
+        playfield["rotation"] = value
+        tmp = VPINFE_JSON_PATH + ".vpinos-config.tmp"
+        with open(tmp, "w") as f:
+            json.dump(data, f, indent=2)
+            f.write("\n")
+        os.replace(tmp, VPINFE_JSON_PATH)
+        return "vpinfe.json"
+    if os.path.exists(VPINFE_INI_PATH):
+        with open(VPINFE_INI_PATH) as f:
+            content = f.read()
+        content = set_ini_value_in_section(content, "Displays", "tableorientation", "portrait")
+        content = set_ini_value_in_section(content, "Displays", "tablerotation", value)
+        with open(VPINFE_INI_PATH, "w") as f:
+            f.write(content)
+        return "vpinfe.ini"
+    return None
+
+
+def sync_app_rotation(transform, previous):
+    # VPX's and VPinFE's playfield rotation to match the Table Screen
+    # Rotation (see app_rotation_value). Returns the files it wrote.
+    value = app_rotation_value(transform, previous)
+    if value is None:
+        return []
+    written = []
+    if sync_vpx_rotation(value):
+        written.append("VPinballX.ini")
+    vpinfe = sync_vpinfe_rotation(value)
+    if vpinfe:
+        written.append(vpinfe)
+    return written
 
 
 def ensure_vpinballx_ini():
@@ -1195,6 +1287,8 @@ class App:
 
         table_mon = next((m for m in self.monitors if m["name"] == role_to_monitor.get("Table")), None)
         table_line = build_monitor_mode_lines([table_mon], chosen_rates)[0] if table_mon else None
+        # What VPX and VPinFE were set up for until now (sync_app_rotation).
+        previous_rotation = parse_table_rotation()
         try:
             save_table_rotation(table_line, table_rotation)
         except OSError as exc:
@@ -1212,6 +1306,12 @@ class App:
             )
         except (OSError, RuntimeError) as exc:
             return {"error": f"Saved hyprland.conf, but ERROR saving VPinballX.ini: {exc}"}
+
+        try:
+            sync_app_rotation(table_rotation, previous_rotation)
+        except (OSError, RuntimeError, ValueError) as exc:
+            return {"error": f"Saved hyprland.conf and VPinballX.ini, but ERROR setting "
+                             f"Visual Pinball's and VPinFE's playfield rotation: {exc}"}
 
         saved = "hyprland.conf and VPinballX.ini"
         if len(self.monitors) > 1:
@@ -1421,7 +1521,25 @@ def main():
     # starts (the menu's console shows on every screen, so it's readable
     # even when this tool's default screen is covered or tiny).
     parser.add_argument("--monitor", default="")
+    # No window, no Hyprland: sets VPX's and VPinFE's playfield rotation
+    # to 0 when the saved Table Screen Rotation turns the screen. The
+    # postinst runs it once, as `vpinos`, on cabinets set up before core
+    # 1.1.57, whose VPX and VPinFE still rotate the playfield themselves
+    # and would otherwise turn an already-portrait screen a second time.
+    parser.add_argument("--sync-table-rotation", action="store_true")
     args = parser.parse_args()
+
+    if args.sync_table_rotation:
+        transform = parse_table_rotation()
+        try:
+            written = sync_app_rotation(transform, 0)
+        except (OSError, RuntimeError, ValueError) as exc:
+            print(f"vpinos-config: ERROR setting the playfield rotation: {exc}", file=sys.stderr)
+            sys.exit(1)
+        if written:
+            print(f"vpinos-config: Table Screen Rotation {transform}: playfield rotation 0 in "
+                  f"{', '.join(written)}")
+        return
 
     ensure_instance_signature()
     # Re-apply whatever's already saved in hyprland.conf (role/mode

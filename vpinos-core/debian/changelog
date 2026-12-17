@@ -1,3 +1,19 @@
+vpinos-core (1.1.57) trixie; urgency=medium
+
+  * Table Screen Rotation now turns the Table screen for every program,
+    Visual Pinball and VPinFE included. They see an ordinary portrait
+    screen and no longer rotate the playfield themselves. This fixes the
+    mouse moving along the wrong axis, captured playfield media coming
+    out upside down on screens mounted the other way, and tables whose
+    own cabinet rotation turned the playfield the wrong way.
+  * VPinOS Configuration's Save sets Visual Pinball's ViewCabRotation and
+    VPinFE's playfield rotation to 0 when the Table screen is rotated.
+    Turning the rotation back Off hands the quarter turn back to them.
+  * Cabinets that already use Table Screen Rotation are moved over once
+    during this update, so the playfield isn't turned twice.
+
+ -- Superhac <superhac007@gmail.com>  Thu, 17 Dec 2026 09:28:39 -0600
+
 vpinos-core (1.1.56) trixie; urgency=medium
 
   * Requires VPinFE 3.0 or newer. VPinFE 2.x support is removed: its

@@ -120,8 +120,9 @@ function tableRotationSection() {
   return h("div", { class: "card section" },
     h("div", { class: "section-title" }, "Table Screen Rotation"),
     h("p", { class: "muted", style: "margin:0 4px 10px;" },
-      "Portrait mode for the monitor assigned the Table role. Applies to everything except " +
-      "VPinball and VPinFE, which rotate the playfield themselves. Text console: Setup/Configuration > VPinOS > Console Rotation in the menu."),
+      "Portrait mode for the monitor assigned the Table role. Applies to every program, " +
+      "Visual Pinball and VPinFE included: Save sets their own playfield rotation to 0 to match. " +
+      "Text console: Setup/Configuration > VPinOS > Console Rotation in the menu."),
     meta.tableRotationOptions.map((opt) =>
       optionRow(opt, draft.tableRotation, (v) => { draft.tableRotation = v; }, "tableRotation")));
 }
