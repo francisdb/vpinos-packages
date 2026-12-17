@@ -1056,8 +1056,11 @@ class SetupVpinfeScreen(MenuScreen):
         if vpinfe_running():
             message = "Open VPinFE's Manager on a phone or computer on the same network:"
         else:
-            message = ("VPinFE isn't running. Start it first (Frontends > VPinFE), then open "
-                       "its Manager on a phone or computer on the same network:")
+            message = ("VPinFE isn't running, and its Manager only opens while it is.\n"
+                       "1. Scan the code or note the address below.\n"
+                       "2. Start VPinFE (Frontends > VPinFE).\n"
+                       "3. Open or reload the page on your phone or computer. "
+                       "The first time, type the sign-in code VPinFE shows on the cabinet.")
         show_address(self.app, message, urls)
 
 
