@@ -1037,6 +1037,12 @@ def sink_device(sink_id):
     return int(m[1]) if m else None
 
 
+def device_name(device_id):
+    proc = subprocess.run(["wpctl", "inspect", str(device_id)], capture_output=True, text=True, check=False)
+    m = re.search(r'device\.name = "([^"]+)"', proc.stdout)
+    return m[1] if m else None
+
+
 def audio_state():
     # The device whose sink is the current default, and its active
     # profile -- what the page's two dropdowns start on.
@@ -1084,10 +1090,14 @@ def apply_audio(device_id, profile_id):
         # save=true, which pipewire-pulse sends and wpctl set-profile
         # (0.5.8) doesn't. Without it the card goes back to WirePlumber's
         # own pick at the next login, and the default sink's saved name,
-        # which comes from the profile, no longer exists. pipewire-pulse's
-        # card index is the PipeWire id.
+        # which comes from the profile, no longer exists. pactl takes the
+        # card's name: its card index is PipeWire's object.serial, not the
+        # PipeWire id (they differ e.g. for a USB card).
+        card = device_name(device_id)
+        if card is None:
+            raise RuntimeError(f"no card name for audio device {device_id}")
         proc = subprocess.run(
-            ["pactl", "set-card-profile", str(device_id), profile["name"]], capture_output=True, text=True, check=False
+            ["pactl", "set-card-profile", card, profile["name"]], capture_output=True, text=True, check=False
         )
         if proc.returncode != 0:
             raise RuntimeError(proc.stderr.strip() or "pactl set-card-profile failed")
