@@ -210,11 +210,46 @@ action_update() {
     pause
 }
 
+# NetworkManager has a connection with a route out.
+online() {
+    [ "$(nmcli -t -f STATE general 2>/dev/null)" = connected ]
+}
+
 # $1, optional: the screen the installer opens on (a DRM connector name
 # such as DP-1), picked in the Textual menu like vpinos-config's.
 # Calamares can't move itself, so vpinos-launch --monitor moves its
 # window there once it maps.
+#
+# The installer installs packages from the internet and stops on its
+# first page without a connection, with no network setup of its own, so
+# Network Settings is offered first when there's none.
 action_install() {
+    if ! online; then
+        echo "The installer needs an internet connection, and there is none yet."
+        printf "Set up the network now (wired or Wi-Fi)? [Y/n] "
+        read -r answer
+        case "$answer" in
+            n | N*)
+                log "selected top/install-vpinos, no network, cancelled"
+                return ;;
+        esac
+        log "selected top/install-vpinos, no network, opening network settings"
+        sudo nmtui
+        # A connection made in nmtui can take a few seconds (Wi-Fi
+        # association, DHCP) to come up.
+        echo "Waiting for the connection..."
+        tries=0
+        while ! online && [ "$tries" -lt 15 ]; do
+            sleep 1
+            tries=$((tries + 1))
+        done
+        if ! online; then
+            log "selected top/install-vpinos, still no network"
+            echo "Still no internet connection. Pick Install VPinOS again once the network is set up."
+            pause
+            return
+        fi
+    fi
     case "${1:-}" in
         "")
             log "selected top/install-vpinos"
