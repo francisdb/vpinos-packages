@@ -169,6 +169,23 @@ def remote_control_addresses() -> list[str]:
 VPINFE_JSON = os.path.expanduser("~/.config/vpinfe/vpinfe.json")
 
 
+def vpinfe_port() -> int:
+    try:
+        with open(VPINFE_JSON) as f:
+            return int(json.load(f).get("settings", {}).get("network", {}).get("http_port") or 8001)
+    except (OSError, ValueError, AttributeError, TypeError):
+        return 8001
+
+
+def vpinfe_running() -> bool:
+    """VPinFE serves its Manager itself, so it's there only while VPinFE runs."""
+    try:
+        with socket.create_connection(("127.0.0.1", vpinfe_port()), timeout=1):
+            return True
+    except OSError:
+        return False
+
+
 def vpinfe_manager_urls() -> tuple[list[str], str]:
     """Where another device opens VPinFE's web Manager while VPinFE runs:
     (urls, problem). The cabinet's mDNS name first when avahi answers for
@@ -1029,8 +1046,12 @@ class SetupVpinfeScreen(MenuScreen):
         if not urls:
             self.app.push_screen(MessageScreen(problem))
             return
-        message = ("While VPinFE is running, open its Manager on a phone or computer "
-                   "on the same network:\n\n" + "\n".join(urls))
+        if vpinfe_running():
+            message = "Open VPinFE's Manager on a phone or computer on the same network:"
+        else:
+            message = ("VPinFE isn't running. Start it first (Frontends > VPinFE), then open "
+                       "its Manager on a phone or computer on the same network:")
+        message += "\n\n" + "\n".join(urls)
         # The .local name when there is one: some phone cameras (Nothing
         # Phone 2) offer to open only addresses with a name, and show a
         # bare IP address as plain text.
