@@ -40,8 +40,10 @@ class TableRotationScope(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.tmp)
 
-    def test_default_scope_is_others(self):
-        self.assertEqual(self.cfg.parse_table_rotation_scope(), "others")
+    def test_default_scope_is_all(self):
+        self.assertEqual(self.cfg.parse_table_rotation_scope(), "all")
+
+    def test_rotation_saved_before_the_choice_existed_stays_others(self):
         self.cfg.save_table_rotation(LINE, 3)
         self.assertEqual(self.cfg.parse_table_rotation_scope(), "others")
 
@@ -53,15 +55,19 @@ class TableRotationScope(unittest.TestCase):
 
     def test_no_rotation_writes_no_scope(self):
         self.cfg.save_table_rotation(LINE, 0, "all")
-        self.assertEqual(self.cfg.parse_table_rotation_scope(), "others")
+        self.assertEqual(self.cfg.read_table_rotation_lines(), [])
+        self.assertEqual(self.cfg.parse_table_rotation_scope(), "all")
 
-    def test_vpinfe_playfield_rotation_set_to_zero(self):
-        data = {"settings": {"windows": {"playfield": {"screen_id": 1, "rotation": "270"}}}}
+    def test_vpinfe_playfield_set_to_portrait_without_rotation(self):
+        data = {"settings": {"windows": {"playfield": {"screen_id": 1, "orientation": "landscape", "rotation": "270"}}}}
         with open(self.cfg.VPINFE_JSON_PATH, "w") as f:
             json.dump(data, f)
-        self.cfg.save_vpinfe_unrotated()
+        self.cfg.save_vpinfe_portrait()
         with open(self.cfg.VPINFE_JSON_PATH) as f:
-            self.assertEqual(json.load(f)["settings"]["windows"]["playfield"], {"screen_id": 1, "rotation": "0"})
+            self.assertEqual(
+                json.load(f)["settings"]["windows"]["playfield"],
+                {"screen_id": 1, "orientation": "portrait", "rotation": "0"},
+            )
 
     def test_launcher_matches_the_saved_scope(self):
         # The same grep vpinos-launch runs for VPinball and VPinFE.

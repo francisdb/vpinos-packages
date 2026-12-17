@@ -113,19 +113,21 @@ TABLE_ROTATION_OPTIONS = [
     (3, "90° Right",
         "Rotates the Table screen 90° clockwise, for a screen mounted the other way round."),
 ]
-# Which sessions get the rotation. "all" adds VPinball and VPinFE: they
-# then see an ordinary portrait screen and the mouse and touch input
-# follow it. VPinball's Window view mode already picks its rotation from
-# the screen's shape; VPinFE's own playfield rotation comes on top of the
-# system's, so Save sets it to 0. Saved as `apply_to = all` in
-# TABLE_ROTATION_CONF.
+# Which sessions get the rotation. "all" (the default) adds VPinball and
+# VPinFE: they then see an ordinary portrait screen and the mouse and
+# touch input follow it, so neither needs its own rotation set.
+# VPinball's Window view mode already picks its rotation from the
+# screen's shape; for VPinFE, Save sets its playfield rotation to 0 and
+# its mounting to portrait. Saved as `apply_to = all` in
+# TABLE_ROTATION_CONF; a rotation saved without that line (before this
+# choice existed) keeps meaning "others".
 TABLE_ROTATION_SCOPE_OPTIONS = [
+    ("all", "Every app, VPinball and VPinFE too",
+        "VPinball and VPinFE see a portrait screen, and the mouse follows it. "
+        "Save sets VPinFE's playfield to portrait with no rotation of its own."),
     ("others", "Everything except VPinball and VPinFE",
         "VPinball and VPinFE see the screen unrotated and rotate the playfield themselves, "
         "set in each of them."),
-    ("all", "Every app, VPinball and VPinFE too",
-        "VPinball and VPinFE see a portrait screen, and the mouse follows it. "
-        "Save sets VPinFE's own playfield rotation to 0."),
 ]
 TABLE_ROTATION_CONF = "/etc/vpinos/table-rotation.conf"
 TABLE_ROTATION_HEADER = (
@@ -595,11 +597,10 @@ def parse_table_rotation():
 
 
 def parse_table_rotation_scope():
-    try:
-        with open(TABLE_ROTATION_CONF) as f:
-            content = f.read()
-    except OSError:
-        return "others"
+    if not read_table_rotation_lines():
+        return "all"
+    with open(TABLE_ROTATION_CONF) as f:
+        content = f.read()
     m = re.search(r"^\s*apply_to\s*=\s*(\S+)\s*$", content, re.MULTILINE)
     return "all" if m and m.group(1) == "all" else "others"
 
@@ -857,18 +858,22 @@ def save_vpinball_settings(
         mark_max_prerendered_frames_set()
 
 
-def save_vpinfe_unrotated():
-    # The Table screen is rotated for VPinFE too (rotation scope "all"),
-    # and VPinFE's playfield rotation comes on top of the system's. Only
+def save_vpinfe_portrait():
+    # The Table screen is rotated for VPinFE too (rotation scope "all"):
+    # VPinFE's playfield rotation comes on top of the system's, so 0, and
+    # its mounting tells themes to lay out for a portrait screen. Only
     # once VPinFE has made vpinfe.json.
     if not os.path.exists(VPINFE_JSON_PATH):
         return
     with open(VPINFE_JSON_PATH) as f:
         data = json.load(f)
     playfield = data.get("settings", {}).get("windows", {}).get("playfield")
-    if not isinstance(playfield, dict) or playfield.get("rotation") in (None, "0"):
+    if not isinstance(playfield, dict):
         return
-    playfield["rotation"] = "0"
+    wanted = {"rotation": "0", "orientation": "portrait"}
+    if all(playfield.get(k) == v for k, v in wanted.items()):
+        return
+    playfield.update(wanted)
     tmp = VPINFE_JSON_PATH + ".vpinos-config.tmp"
     with open(tmp, "w") as f:
         json.dump(data, f, indent=2)
@@ -1211,7 +1216,7 @@ class App:
             return {"error": f"ERROR: invalid Table rotation {table_rotation!r}."}
         if table_rotation and "Table" not in role_to_monitor:
             return {"error": "ERROR: Table Screen Rotation needs a monitor assigned the Table role."}
-        table_rotation_scope = body.get("tableRotationScope") or "others"
+        table_rotation_scope = body.get("tableRotationScope") or "all"
         if table_rotation_scope not in {v for v, _, _ in TABLE_ROTATION_SCOPE_OPTIONS}:
             return {"error": f"ERROR: invalid Table rotation scope {table_rotation_scope!r}."}
         rotate_all = bool(table_rotation) and table_rotation_scope == "all"
@@ -1272,7 +1277,7 @@ class App:
             try:
                 saved += " and " + save_vpinfe_settings(role_to_monitor, id_by_monitor)
                 if rotate_all:
-                    save_vpinfe_unrotated()
+                    save_vpinfe_portrait()
             except (OSError, RuntimeError, ValueError) as exc:
                 return {"error": f"Saved {saved}, but ERROR saving VPinFE's settings: {exc}"}
 
