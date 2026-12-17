@@ -1,3 +1,17 @@
+vpinos-core (1.1.60) trixie; urgency=medium
+
+  * Setup > VPinFE > VPinFE Manager shows where to open VPinFE's web
+    Manager from a phone or computer on the same network, with a QR code
+    to scan. When VPinFE isn't running, it lists the steps: note the
+    address, start VPinFE, then open the page.
+  * Setup > VPinOS > Remote Control has Show QR code while the remote is
+    on, to open the remote by scanning it with the phone.
+  * Where the cabinet answers by a .local name, the menu shows that name
+    too, the one the network really uses for this cabinet. With two
+    cabinets on one network, the second one is vpinos-2.local.
+
+ -- Superhac <superhac007@gmail.com>  Thu, 17 Dec 2026 10:42:05 -0600
+
 vpinos-core (1.1.59) trixie; urgency=medium
 
   * Install VPinOS: without an internet connection, the menu offers Network

@@ -230,10 +230,22 @@ def cabinet_urls(port) -> list[str]:
            if re.fullmatch(r"\d+(\.\d+){3}", ip) and not ip.startswith("127.")]
     if not ips:
         return []
-    urls = []
-    if os.path.exists("/run/avahi-daemon/socket"):
-        urls.append(f"http://{socket.gethostname()}.local:{port}")
+    name = mdns_name()
+    urls = [f"http://{name}:{port}"] if name else []
     return urls + [f"http://{ip}:{port}" for ip in ips]
+
+
+def mdns_name() -> str:
+    """The .local name avahi answers to, "" without avahi. Asked from
+    avahi itself, not made from the hostname: every cabinet is named
+    vpinos, and with two on one network avahi renames the second
+    (vpinos-2.local), so vpinos.local there would open the other one."""
+    if not os.path.exists("/run/avahi-daemon/socket"):
+        return ""
+    m = re.fullmatch(r's "([^"\s]+\.local)"', output(
+        "busctl", "--system", "call", "org.freedesktop.Avahi", "/",
+        "org.freedesktop.Avahi.Server", "GetHostNameFqdn"))
+    return m[1] if m else ""
 
 
 def show_address(app: App, message: str, urls: list[str]) -> None:
