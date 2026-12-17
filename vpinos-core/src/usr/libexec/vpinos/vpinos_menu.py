@@ -1031,8 +1031,10 @@ class SetupVpinfeScreen(MenuScreen):
             return
         message = ("While VPinFE is running, open its Manager on a phone or computer "
                    "on the same network:\n\n" + "\n".join(urls))
-        # The IP address in the code: not every phone resolves .local names.
-        qr = qr_text(urls[-1])
+        # The .local name when there is one: some phone cameras (Nothing
+        # Phone 2) offer to open only addresses with a name, and show a
+        # bare IP address as plain text.
+        qr = qr_text(urls[0])
         self.app.push_screen(QrMessageScreen(message, qr) if qr else MessageScreen(message))
 
 
