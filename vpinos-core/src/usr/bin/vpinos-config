@@ -1294,6 +1294,13 @@ class App:
         except OSError as exc:
             return {"error": f"Saved hyprland.conf, but ERROR saving {TABLE_ROTATION_CONF}: {exc}"}
 
+        # Before anything below can fail: Hyprland already reloaded
+        # hyprland.conf on its own when it changed, which dropped the
+        # Table Screen Rotation, so an early error return must not skip
+        # putting it back.
+        reloaded, reload_detail = hyprctl_result("reload")
+        apply_table_rotation()
+
         try:
             save_vpinball_settings(
                 body.get("vpinballMode") or "Desktop",
@@ -1332,10 +1339,8 @@ class App:
         if sound:
             applied += f" Sound output: {sound}."
 
-        ok, detail = hyprctl_result("reload")
-        if not ok:
-            return {"message": f"Saved to {saved}, but reload failed: {detail}"}
-        apply_table_rotation()
+        if not reloaded:
+            return {"message": f"Saved to {saved}, but reload failed: {reload_detail}"}
         return {"message": applied}
 
 
