@@ -134,6 +134,7 @@ label.option { cursor: pointer; }
   flex: none;
 }
 .select:focus { outline: 1px solid var(--accent); outline-offset: -1px; }
+.mode-select { width: 100%; max-width: none; }
 
 /* ---- status / buttons ---- */
 .status { min-height: 22px; text-align: center; margin: 16px 0; font-size: 14px; }
