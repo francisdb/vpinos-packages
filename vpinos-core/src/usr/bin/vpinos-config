@@ -1354,6 +1354,10 @@ class App:
         if sound:
             applied += f" Sound output: {sound}."
 
+        # Once more at the end: Hyprland's own reload for the
+        # hyprland.conf writes above can land after the early re-apply
+        # and drop the rotation again. Applying it twice is harmless.
+        apply_table_rotation()
         if not reloaded:
             return {"message": f"Saved to {saved}, but reload failed: {reload_detail}"}
         return {"message": applied}

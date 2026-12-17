@@ -1,3 +1,18 @@
+vpinos-core (1.1.58) trixie; urgency=medium
+
+  * VPinOS Configuration: the REFRESH RATE column is now a MODE list with
+    every resolution and refresh rate the display offers, not only the
+    rates at its current resolution. A 4K panel that prefers 1440p at
+    60 Hz can now be set to 4K at 120 Hz. Preferred is still first. If
+    a mode leaves a screen without a picture, choose Preferred.
+  * VPinOS Configuration: choosing another sound profile works for every
+    sound card. On some cards, such as USB sound cards, Save failed with
+    "No such entity".
+  * VPinOS Configuration: the Table screen stays rotated when a later part
+    of Save fails.
+
+ -- Superhac <superhac007@gmail.com>  Thu, 17 Dec 2026 09:52:53 -0600
+
 vpinos-core (1.1.57) trixie; urgency=medium
 
   * Table Screen Rotation now turns the Table screen for every program,
