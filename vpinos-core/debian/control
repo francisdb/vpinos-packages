@@ -33,7 +33,8 @@ Depends: ${misc:Depends},
          wf-recorder,
          ffmpeg,
          7zip,
-         unrar
+         unrar,
+         alsa-utils
 Description: VPinOS cabinet customizations
  The parts of VPinOS that make a Debian system a pinball cabinet: the
  console menu (vpinos-menu), the Hyprland kiosk launcher (vpinos-launch),
