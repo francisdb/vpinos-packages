@@ -1,3 +1,22 @@
+vpinos-core (1.1.63) trixie; urgency=medium
+
+  * Testing > Speaker Test plays each channel of a sound output once,
+    one at a time, with its spoken name ("Front Left", ...), to check
+    a cabinet's speaker wiring without VPinball. With more than one
+    output it asks which one. It plays the channels the output is set
+    up with now: for all eight, pick a 7.1 profile in VPinOS
+    Configuration (Sound Output). Ctrl+C stops it. On a live session,
+    SSH Password Authentication moves to Testing item 3.
+  * Setup/Configuration > VPinOS > Sound Cards switches a sound card on
+    or off, such as a graphics card's HDMI audio nothing plays through.
+    A card that is off is gone for VPinball, VPinFE and everything else
+    and stays off after a reboot. The last card that is on can't be
+    switched off. Boot on startup and Shutdown on exit move to items 7
+    and 8.
+  * Thanks to Francis De Brabandere for both.
+
+ -- Superhac <superhac007@gmail.com>  Sat, 19 Dec 2026 12:41:42 -0600
+
 vpinos-core (1.1.62) trixie; urgency=medium
 
   * VPinOS now includes unrar, so VPinFE can open .rar table packages

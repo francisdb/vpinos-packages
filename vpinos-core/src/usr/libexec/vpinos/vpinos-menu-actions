@@ -848,13 +848,21 @@ action_speaker_test() {
         echo "Ctrl+C stops it early."
         echo
         log "speaker-test: $name, $channels channels ($positions)"
+        # Ctrl+C has to stop speaker-test, not the menu: a handler (not an
+        # ignore, which speaker-test would inherit) keeps the shell alive
+        # while speaker-test still gets the default SIGINT, same as
+        # action_vr_log. Its 130 is a normal stop, not a failure.
+        trap 'true' INT
         # shellcheck disable=SC2086 # chmap is "" or "-m LIST"
         speaker-test -D "pipewire:NODE=$name" -c "$channels" $chmap -t wav -l 1
         rc=$?
+        trap - INT
         passes=$((passes + 1))
         log "speaker-test: $name exited $rc after pass $passes"
         echo
-        if [ "$rc" != 0 ]; then
+        if [ "$rc" = 130 ]; then
+            echo "Stopped."
+        elif [ "$rc" != 0 ]; then
             pause
             return
         fi
