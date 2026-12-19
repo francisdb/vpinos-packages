@@ -180,6 +180,18 @@ def ssh_password_auth() -> str:
     return "on" if os.path.exists(SSH_TESTING_CONF) else "off"
 
 
+def sound_cards() -> list[tuple[str, str, str]]:
+    """(state, name, description) of each sound card, on or off, in
+    ALSA card order, PipeWire's own, so a card keeps its row when it's
+    switched (vpinos-sound-cards.sh list)."""
+    cards = []
+    for line in output("/usr/libexec/vpinos/vpinos-sound-cards.sh", "list").splitlines():
+        fields = line.split("\t")
+        if len(fields) == 3:
+            cards.append((fields[0], fields[1], fields[2] or fields[1]))
+    return cards
+
+
 def remote_control() -> str:
     """VPinOS Remote's state, on or off (vpinos-remote-control.sh status)."""
     value = output("/usr/libexec/vpinos/vpinos-remote-control.sh", "status")
@@ -967,11 +979,13 @@ class SetupVpinosScreen(MenuScreen):
                  help="Wired and Wi-Fi connections, and the hostname."),
             Item("5", "Remote Control", self.open(RemoteControlScreen), value=remote_control(),
                  help=f"Use a phone as a remote for this menu (a web page on port {REMOTE_PORT})."),
+            Item("6", "Sound Cards", self.open(SoundCardsScreen),
+                 help="Switch off a sound card nothing plays through, such as a graphics card's HDMI audio."),
         ]
         if settings_kept():
-            items.append(Item("6", "Boot on startup", self.open(BootModeScreen), value=boot_mode_label(),
+            items.append(Item("7", "Boot on startup", self.open(BootModeScreen), value=boot_mode_label(),
                               help="What starts when the cabinet is switched on."))
-            items.append(Item("7", "Shutdown on exit", self.open(BootShutdownScreen), value=boot_shutdown(),
+            items.append(Item("8", "Shutdown on exit", self.open(BootShutdownScreen), value=boot_shutdown(),
                               help="Shut down when the Boot on startup program is first exited after power-on."))
         return items + [SEPARATOR, self.back_item()]
 
@@ -1210,6 +1224,46 @@ class RemoteControlScreen(ChoiceScreen):
                      help="The remote's address as a QR code, to scan with the phone."),
             ]
         return items
+
+
+class SoundCardsScreen(MenuScreen):
+    """Every sound card, on or off. Selecting one switches it
+    (set-sound-card, captured) and stays here, so the new state shows."""
+
+    title_text = "Sound Cards"
+    cards: list[tuple[str, str, str]] = []
+
+    def info(self) -> str:
+        if not self.cards:
+            return "No sound cards found."
+        return ("A card that is off is gone for VPinball, VPinFE and everything else, "
+                "after a reboot too. Select one to switch it on or off.")
+
+    def items(self) -> list[Optional[Item]]:
+        self.cards = sound_cards()
+        items: list[Optional[Item]] = []
+        for n, (state, name, desc) in enumerate(self.cards, 1):
+            items.append(Item(str(n) if n <= 9 else "", desc, self.toggler(state, name, desc),
+                              value=state, id=f"card:{name}",
+                              help=f"Switch {desc} {'off' if state == 'on' else 'on'}."))
+        return items + [SEPARATOR, self.back_item()]
+
+    def toggler(self, state: str, name: str, desc: str) -> Callable[[], None]:
+        def toggle() -> None:
+            self.app.run_worker(self.apply("off" if state == "on" else "on", name, desc), exclusive=True)
+        return toggle
+
+    async def apply(self, value: str, name: str, desc: str) -> None:
+        await self.app.push_screen(BusyScreen(f"Switching {desc} {value}…"))
+        rc, text = await self.app.run_action_captured("set-sound-card", value, name)
+        self.app.pop_screen()
+        text = " ".join(text.split())
+        if rc == 0:
+            if text:
+                self.app.notify(text, timeout=5)
+        else:
+            self.app.push_screen(MessageScreen(text or f"Switching {desc} {value} failed (exit {rc})."))
+        self.rebuild()
 
 
 class GpuDriverScreen(ChoiceScreen):
