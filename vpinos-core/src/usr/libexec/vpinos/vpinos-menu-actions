@@ -759,6 +759,102 @@ action_dof_test_table() {
     launch vpinball /opt/vpinball/VPinballX_BGFX -play "$dir/DOF_test/DOF_test.vpx"
 }
 
+# The sound outputs (PipeWire sinks), one per line: node.name, channel
+# count, channel positions (FL,FR,...) and description, tab-separated.
+# The ids wpctl status lists only find the rest; speaker-test is given
+# the node.name, as pipewire-alsa's NODE= doesn't take wpctl's ids.
+sound_outputs() {
+    wpctl status | awk '
+        /^Audio/ { audio=1; next }
+        audio && /^[^ ]/ { audio=0 }
+        audio && /Sinks:/ { sinks=1; next }
+        audio && /(Devices|Sources|Filters|Streams):/ { sinks=0 }
+        audio && sinks && match($0, /[0-9]+\./) { print substr($0, RSTART, RLENGTH-1) }
+    ' | while read -r id; do
+        wpctl inspect "$id" | awk '
+            function val(s) { sub(/^[^=]*= *"?/, "", s); sub(/"$/, "", s); return s }
+            $0 ~ / node\.name = /        { name = val($0) }
+            $0 ~ / node\.description = / { desc = val($0) }
+            $0 ~ / audio\.channels = /   { ch = val($0) }
+            $0 ~ / audio\.position = /   { pos = val($0); gsub(/[][ ]/, "", pos) }
+            END { if (name != "") printf "%s\t%s\t%s\t%s\n", name, ch, pos, desc }
+        '
+    done
+}
+
+# Plays each channel of one sound output in turn, with speaker-test's
+# spoken names ("Front Left", ...; noise on LFE), to check the wiring
+# outside of VPX. With more than one output it asks which first. It
+# plays to the output as it is set up now: a card switched off, or
+# left on a stereo profile, is set in VPinOS Configuration's Sound
+# Output.
+action_speaker_test() {
+    log "selected testing/speaker-test"
+    outputs=$(sound_outputs)
+    count=$(printf '%s' "$outputs" | grep -c .)
+    if [ "$count" = 0 ]; then
+        echo "No sound outputs found. A sound card that is switched off has none:"
+        echo "pick its profile in VPinOS Configuration (Sound Output)."
+        log "speaker-test: no sound outputs"
+        pause
+        return
+    fi
+    if [ "$count" = 1 ]; then
+        pick=1
+    else
+        echo "Sound outputs:"
+        printf '%s\n' "$outputs" | awk -F '\t' '{ printf "%d) %s (%s channels)\n", NR, $4, $2 }'
+        echo "A sound card that is switched off isn't listed: pick its profile in"
+        echo "VPinOS Configuration (Sound Output)."
+        printf "Which one? [1-%s, Enter to cancel]: " "$count"
+        read -r pick
+        case "$pick" in
+            ''|*[!0-9]*) return ;;
+        esac
+        if [ "$pick" -lt 1 ] || [ "$pick" -gt "$count" ]; then
+            return
+        fi
+    fi
+    line=$(printf '%s\n' "$outputs" | sed -n "${pick}p")
+    name=$(printf '%s' "$line" | cut -f1)
+    channels=$(printf '%s' "$line" | cut -f2)
+    positions=$(printf '%s' "$line" | cut -f3)
+    desc=$(printf '%s' "$line" | cut -f4)
+    # speaker-test names the channels from the map it is given; without
+    # one, anything but its own 8-channel order comes out wrong or
+    # "Unknown". Pro Audio's AUX0... have no ALSA names, so those go
+    # without.
+    chmap=""
+    case "$positions" in
+        ''|*AUX*|*UNK*) ;;
+        *) chmap="-m $positions" ;;
+    esac
+    passes=0
+    while true; do
+        echo
+        echo "Playing each of the $channels channels of $desc once."
+        echo "Ctrl+C stops it early."
+        echo
+        log "speaker-test: $name, $channels channels ($positions)"
+        # shellcheck disable=SC2086 # chmap is "" or "-m LIST"
+        speaker-test -D "pipewire:NODE=$name" -c "$channels" $chmap -t wav -l 1
+        rc=$?
+        passes=$((passes + 1))
+        log "speaker-test: $name exited $rc after pass $passes"
+        echo
+        if [ "$rc" != 0 ]; then
+            pause
+            return
+        fi
+        printf "Play again? [y/N]: "
+        read -r again
+        case "$again" in
+            y|Y) ;;
+            *) return ;;
+        esac
+    done
+}
+
 # Live CD only -- lets you SSH in with a password instead of a key, for
 # debugging from a machine that hasn't got this cabinet's key set up.
 # Off by default; writes/removes a drop-in via
