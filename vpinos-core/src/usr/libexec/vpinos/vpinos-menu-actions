@@ -670,6 +670,18 @@ action_set_remote_control() {
     fi
 }
 
+# Setup/Configuration > VPinOS > Sound Cards: switches one card on or
+# off (vpinos-sound-cards.sh, which logs it and says what it did). Exit
+# 3 when it refuses, like the other setters: the last card left on
+# stays on.
+action_set_sound_card() {
+    case "$1" in
+        on) /usr/libexec/vpinos/vpinos-sound-cards.sh enable "$2" ;;
+        off) /usr/libexec/vpinos/vpinos-sound-cards.sh disable "$2" ;;
+        *) echo "usage: set-sound-card on|off <name>" >&2; return 2 ;;
+    esac
+}
+
 remote_control_label() {
     /usr/libexec/vpinos/vpinos-remote-control.sh status 2>/dev/null || echo off
 }

@@ -277,6 +277,51 @@ remote_control_submenu() {
     done
 }
 
+# Setup/Configuration > VPinOS > Sound Cards: one row per card, on or
+# off; picking one switches it (vpinos-sound-cards.sh).
+sound_cards_submenu() {
+    while true; do
+        clear
+        print_logo
+        echo "         Sound Cards"
+        echo "=============================="
+        cards=$(/usr/libexec/vpinos/vpinos-sound-cards.sh list)
+        count=$(printf '%s' "$cards" | grep -c .)
+        if [ "$count" = 0 ]; then
+            echo "No sound cards found."
+        else
+            printf '%s\n' "$cards" | awk -F '\t' '{ printf "%d) %s: %s\n", NR, $3, $1 }'
+            echo
+            echo "A card that is off is gone for VPinball, VPinFE and"
+            echo "everything else, after a reboot too."
+        fi
+        echo "q) Back"
+        echo "=============================="
+        choose
+        case "$choice" in
+            q|Q) return ;;
+            ''|*[!0-9]*) invalid ;;
+            *)
+                if [ "$choice" -lt 1 ] || [ "$choice" -gt "$count" ]; then
+                    invalid
+                    continue
+                fi
+                line=$(printf '%s\n' "$cards" | sed -n "${choice}p")
+                state=$(printf '%s' "$line" | cut -f1)
+                name=$(printf '%s' "$line" | cut -f2)
+                if [ "$state" = on ]; then
+                    echo "Switching it off..."
+                    action_set_sound_card off "$name"
+                else
+                    echo "Switching it on..."
+                    action_set_sound_card on "$name"
+                fi
+                after_set $?
+                ;;
+        esac
+    done
+}
+
 gpu_driver_submenu() {
     while true; do
         clear
@@ -374,9 +419,10 @@ setup_vpinos_submenu() {
         echo "3) VPinOS Configuration"
         echo "4) Network Settings"
         echo "5) Remote Control: $(remote_control_label)"
+        echo "6) Sound Cards"
         if settings_kept; then
-            echo "6) Boot on startup: $(boot_mode_label)"
-            echo "7) Shutdown on exit: $(boot_shutdown_label)"
+            echo "7) Boot on startup: $(boot_mode_label)"
+            echo "8) Shutdown on exit: $(boot_shutdown_label)"
         fi
         echo "q) Back"
         echo "=============================="
@@ -387,8 +433,9 @@ setup_vpinos_submenu() {
             3) action_vpinos_config ;;
             4) action_network ;;
             5) remote_control_submenu ;;
-            6) if settings_kept; then boot_mode_submenu; else invalid; fi ;;
-            7) if settings_kept; then boot_shutdown_submenu; else invalid; fi ;;
+            6) sound_cards_submenu ;;
+            7) if settings_kept; then boot_mode_submenu; else invalid; fi ;;
+            8) if settings_kept; then boot_shutdown_submenu; else invalid; fi ;;
             q|Q) return ;;
             *) invalid ;;
         esac
