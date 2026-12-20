@@ -21,7 +21,7 @@ function h(tag, attrs, ...kids) {
 }
 
 let meta = null;
-let monitors = [];   // last /api/state fetch's monitor list: [{name,id,description,geometry,modes,mode,role}]
+let monitors = [];   // last /api/state fetch's monitor list: [{name,id,description,geometry,modes,mode,role,vpxDisplay}]
 let audio = null;    // last /api/state fetch's sound devices: {devices: [{id,name,active,profiles}], error?}
 let draft = null;    // editable snapshot, exactly the /api/save body shape
 let lastSaved = null; // JSON string of draft right after a load/save, to detect unsaved edits
@@ -97,7 +97,9 @@ function monitorRow(m) {
   return h("div", { class: "row card-row" },
     h("div", { class: "col monitor" },
       h("div", { class: "mon-name" }, m.name, h("span", { class: "muted small" }, ` (ID ${m.id})`)),
-      h("div", { class: "muted small" }, `${m.description || ""}   |   ${m.geometry}`)),
+      h("div", { class: "muted small" }, `${m.description || ""}   |   ${m.geometry}`),
+      m.vpxDisplay ? h("div", { class: "muted small", title: "PlayfieldDisplay / BackglassDisplay / ScoreViewDisplay in VPinballX.ini" },
+        `VPinball: ${m.vpxDisplay}`) : null),
     h("div", { class: "col show" },
       h("button", { class: "show", type: "button", disabled: identifying, onclick: () => onShow(m.name) }, "SHOW")),
     h("div", { class: "col role" }, roleOpts),

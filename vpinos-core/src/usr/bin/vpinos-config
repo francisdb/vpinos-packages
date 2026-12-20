@@ -15,7 +15,10 @@
 # actually puts Table/Backglass/DMD on the right physical screen. Also
 # has a last "VPinball Mode" option (Desktop/Cabinet) that Save writes
 # straight into vpinball's own VPinballX.ini (BGSet, plus
-# BackglassOutput/ScoreViewOutput based on which roles got assigned).
+# BackglassOutput/ScoreViewOutput based on which roles got assigned,
+# and PlayfieldDisplay/BackglassDisplay/ScoreViewDisplay: VPinball's
+# own id for each role's monitor, from wayland-info -- see
+# VPX_DISPLAY_KEY).
 # With more than one monitor, Save also writes vpinfe's own screen ids
 # to each role's monitor ID: windows.playfield/backglass/scoreview
 # .screen_id in vpinfe.json, or tablescreenid/bgscreenid/dmdscreenid in
@@ -767,6 +770,173 @@ def set_ini_value_in_section(content, section, key, value):
     return content[:body_start] + f"{key} = {value}\n" + content[body_start:]
 
 
+# ---- VPX display ids (PlayfieldDisplay / BackglassDisplay / ScoreViewDisplay)
+# VPX anchors each window to the display named in these keys, and sizes
+# the window from that display's mode. The value is VPX's own display id,
+# "<SDL display name> [<logical x>, <logical y>]" (Window.cpp:
+# std::format("{} [{}, {}]", name, bounds.x, bounds.y)), compared to the
+# setting exactly: a value that matches no display makes VPX fall back to
+# the primary one ("The selected display ... is not available"). With the
+# keys blank, as before core 1.1.64, Hyprland's windowrules still put the
+# Backglass/ScoreView windows on the right screen, but at the primary
+# display's size.
+#
+# The name is what SDL reads from the Wayland protocol, not hyprctl's
+# `description`, so it comes from `wayland-info -i output` (wayland-utils),
+# picked the way SDL 3.4 does (see vpx_sdl_display_name). Ported from
+# VPXConfig (vpxconfig/system.py), which did the same for its display
+# dropdowns. The position is part of the id, and Table Screen Rotation
+# changes the Table monitor's logical size (so every monitor auto-placed
+# after it moves): Save reads the ids only after the rotation is applied,
+# the layout VPinball itself starts in (vpinos-launch applies the same
+# rotation before any client).
+VPX_DISPLAY_KEY = {
+    "Table": ("Player", "PlayfieldDisplay"),
+    "Backglass": ("Backglass", "BackglassDisplay"),
+    "DMD": ("ScoreView", "ScoreViewDisplay"),
+}
+WAYLAND_INFO_TIMEOUT = 5
+
+
+def parse_wayland_outputs(text):
+    # Everything `wayland-info -i output` says about each monitor, keyed
+    # by the compositor's wl_output global id: the wl_output block
+    # (advertised version, description, geometry make/model, position)
+    # and the xdg_output block (connector name, description, logical
+    # position; tied to the wl_output by its `output: <id>` line).
+    outputs, names = {}, {}
+    cur = None  # ("wl" | "xdg", key) of the block being read
+
+    def entry(key):
+        return outputs.setdefault(key, {
+            "name": "", "x": 0, "y": 0, "version": None,
+            "wl_description": "", "xdg_description": "", "model": "",
+        })
+
+    for line in text.splitlines():
+        s = line.strip()
+        if line.startswith("interface:"):
+            cur = None
+            if "'wl_output'" in line:
+                m = re.search(r"version:\s*(\d+).*?name:\s*(\d+)", line)
+                key = m[2] if m else f"wl{len(outputs)}"
+                entry(key)["version"] = int(m[1]) if m else None
+                cur = ("wl", key)
+            continue
+        if s == "xdg_output_v1":
+            cur = ("xdg", None)
+            continue
+        if cur is None:
+            continue
+        kind, key = cur
+        if kind == "xdg" and key is None:
+            if m := re.match(r"output: (\d+)", s):
+                cur = ("xdg", m[1])
+                entry(m[1])
+                continue
+            if m := re.match(r"name: '?(.+?)'?$", s):  # no `output:` line: find it by connector name
+                cur = ("xdg", names.get(m[1]) or m[1])
+                entry(cur[1])["name"] = m[1]
+            else:
+                continue
+            key = cur[1]
+        e = entry(key)
+        if m := re.match(r"name: '?(.+?)'?$", s):
+            e["name"] = m[1]
+            names[m[1]] = key
+        elif m := re.match(r"description: '?(.+?)'?$", s):
+            e["xdg_description" if kind == "xdg" else "wl_description"] = m[1]
+        elif s.startswith("make:") and (m := re.search(r"make: '([^']*)', model: '([^']*)'", s)):
+            e["model"] = m[2]
+        elif m := re.match(r"logical_x: (-?\d+), logical_y: (-?\d+)", s):
+            e.update(x=int(m[1]), y=int(m[2]), logical=True)
+        elif m := re.match(r"x: (-?\d+), y: (-?\d+)", s):  # wl_output geometry: only without a logical position
+            if not e.get("logical"):
+                e.update(x=int(m[1]), y=int(m[2]))
+    return list(outputs.values())
+
+
+def vpx_sdl_display_name(output):
+    # The name SDL 3.4 gives a monitor on Wayland (SDL_waylandvideo.c):
+    # wl_output v4 or newer (SDL binds min(advertised, 4)) uses the
+    # wl_output description and ignores xdg_output's ("deprecated as of
+    # wl_output v4"); older wl_output uses the xdg_output description.
+    # Either way the geometry `model` is the fallback.
+    version = output["version"]
+    if version is not None and version >= 4:
+        if output["wl_description"]:
+            return output["wl_description"]
+    elif output["xdg_description"]:
+        return output["xdg_description"]
+    return output["model"] or output["wl_description"] or output["xdg_description"]
+
+
+def vpx_display_ids_from(text):
+    # {connector name: VPX display id} for every monitor wayland-info
+    # reports with both a connector name and a display name.
+    ids = {}
+    for output in parse_wayland_outputs(text):
+        name = vpx_sdl_display_name(output)
+        if output["name"] and name:
+            ids[output["name"]] = f"{name} [{output['x']}, {output['y']}]"
+    return ids
+
+
+def read_vpx_display_ids():
+    # This session's monitors. vpinos-launch gives its client
+    # WAYLAND_DISPLAY; without it, the first socket in XDG_RUNTIME_DIR.
+    env = os.environ.copy()
+    if not env.get("WAYLAND_DISPLAY"):
+        runtime_dir = env.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
+        sockets = sorted(
+            os.path.basename(p) for p in glob.glob(os.path.join(runtime_dir, "wayland-*"))
+            if not p.endswith(".lock")
+        )
+        if sockets:
+            env["WAYLAND_DISPLAY"] = sockets[0]
+    try:
+        proc = subprocess.run(
+            ["wayland-info", "-i", "output"], capture_output=True, text=True,
+            timeout=WAYLAND_INFO_TIMEOUT, env=env, stdin=subprocess.DEVNULL,
+        )
+    except FileNotFoundError:
+        raise RuntimeError("wayland-info is not installed")
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(f"wayland-info timed out after {WAYLAND_INFO_TIMEOUT}s")
+    if proc.returncode != 0:
+        raise RuntimeError(proc.stderr.strip() or f"wayland-info exited with {proc.returncode}")
+    ids = vpx_display_ids_from(proc.stdout)
+    if not ids:
+        raise RuntimeError("wayland-info lists no monitors")
+    return ids
+
+
+def vpx_display_values(role_to_monitor, ids):
+    # {(section, key): value} for the three keys. A role with no monitor
+    # is blanked, so VPX uses the primary display rather than an id left
+    # over from an earlier layout. A role whose monitor wayland-info
+    # didn't list is left out (kept as it is) and named in `missing`.
+    values, missing = {}, []
+    for role, section_key in VPX_DISPLAY_KEY.items():
+        name = role_to_monitor.get(role)
+        if not name:
+            values[section_key] = ""
+        elif name in ids:
+            values[section_key] = ids[name]
+        else:
+            missing.append(name)
+    return values, missing
+
+
+def save_vpx_display_ids(values):
+    with open(VPX_INI_PATH) as f:
+        content = f.read()
+    for (section, key), value in values.items():
+        content = set_ini_value_in_section(content, section, key, value)
+    with open(VPX_INI_PATH, "w") as f:
+        f.write(content)
+
+
 def parse_existing_vpinball_mode():
     # Pre-fills the Desktop/Cabinet radio buttons from whatever's
     # already in VPinballX.ini, same idea as parse_existing_roles()
@@ -1176,6 +1346,13 @@ class App:
         # edits, and this is what pre-fills the page's fields.
         existing_roles = parse_existing_roles()
         existing_modes = parse_existing_modes()
+        # The id VPinball knows each monitor by in this layout (shown,
+        # so it can be checked against VPinballX.log); blank if
+        # wayland-info can't be read.
+        try:
+            vpx_ids = read_vpx_display_ids()
+        except (OSError, RuntimeError):
+            vpx_ids = {}
         monitors = []
         for mon in self.monitors:
             available_modes = modes_for(mon)
@@ -1192,6 +1369,7 @@ class App:
                     "modes": available_modes,
                     "mode": default_mode,
                     "role": existing_roles.get(mon["name"], ""),
+                    "vpxDisplay": vpx_ids.get(mon["name"], ""),
                 }
             )
         # Falls back to a `transform` on the Table monitor's hyprland.conf
@@ -1358,6 +1536,18 @@ class App:
         # hyprland.conf writes above can land after the early re-apply
         # and drop the rotation again. Applying it twice is harmless.
         apply_table_rotation()
+
+        # Last, in the layout VPinball will start in: after the rotation
+        # is back (see VPX_DISPLAY_KEY). A failure here doesn't undo the
+        # Save, the three keys just stay as they were.
+        try:
+            values, missing = vpx_display_values(role_to_monitor, read_vpx_display_ids())
+            save_vpx_display_ids(values)
+            if missing:
+                applied += (f" VPinball's display for {', '.join(missing)} not set: "
+                            f"wayland-info doesn't list it.")
+        except (OSError, RuntimeError) as exc:
+            applied += f" VPinball's display names not set: {exc}."
         if not reloaded:
             return {"message": f"Saved to {saved}, but reload failed: {reload_detail}"}
         return {"message": applied}

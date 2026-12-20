@@ -1,3 +1,16 @@
+vpinos-core (1.1.64) trixie; urgency=medium
+
+  * VPinOS Configuration's Save now also tells VPinball which screen is
+    the playfield, the backglass and the DMD (PlayfieldDisplay,
+    BackglassDisplay and ScoreViewDisplay in VPinballX.ini), under the
+    names VPinball itself uses for them. The backglass and DMD windows
+    then open at their own screen's size, not the playfield's. Each
+    screen's VPinball name is shown under it. A role with no screen is
+    cleared. Save again after changing a screen's resolution or
+    swapping a monitor.
+
+ -- Superhac <superhac007@gmail.com>  Sun, 20 Dec 2026 09:14:25 -0600
+
 vpinos-core (1.1.63) trixie; urgency=medium
 
   * Testing > Speaker Test plays each channel of a sound output once,
