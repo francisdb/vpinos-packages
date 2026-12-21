@@ -1,3 +1,16 @@
+vpinos-core (1.1.65) trixie; urgency=medium
+
+  * Setup/Configuration > VPX > VPX Addon Plugins offers GMC (Godot
+    Media Controller), amd64 and arm64. It runs the backbox and LCD
+    screens of MPF and GLF tables inside VPinball, with no second
+    program or window: the GMC screen is a VPinball display and its
+    sound goes through VPinball's mixer. Put the table's GMC pack
+    (.pck) next to the table. Install adds FrameRate = 30 under
+    [Plugin.GMC] in VPinballX.ini. About 25 MB to download, 100 MB
+    installed. Update VPinOS keeps it at upstream's latest release.
+
+ -- Superhac <superhac007@gmail.com>  Sun, 20 Dec 2026 19:56:07 -0600
+
 vpinos-core (1.1.64) trixie; urgency=medium
 
   * VPinOS Configuration's Save now also tells VPinball which screen is
