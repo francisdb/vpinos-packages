@@ -1426,17 +1426,29 @@ class TestingScreen(MenuScreen):
         items: list[Optional[Item]] = [
             Item("1", "VPX Tables", self.open(TestingVpxTablesScreen),
                  help="The example table, and tables that test the speakers and DOF toys."),
-            Item("2", "Speaker Test", self.terminal("speaker-test"),
-                 help="Name each channel of a sound card out loud, one at a time, to check the wiring."),
-            Item("3", "Rattle Test", self.terminal("rattle-test"),
-                 help="Sweep a low tone, and hold it where something in the cabinet buzzes."),
+            Item("2", "Sound", self.open(TestingSoundScreen),
+                 help="Speaker Test and Rattle Test, on one sound output."),
         ]
         if not is_installed():
             items += [
-                Item("4", "SSH Password Authentication", self.open(SshPasswordAuthScreen),
+                Item("3", "SSH Password Authentication", self.open(SshPasswordAuthScreen),
                      value=ssh_password_auth(), help="Allow SSH logins with a password while testing."),
             ]
         return items + [SEPARATOR, self.back_item()]
+
+
+class TestingSoundScreen(MenuScreen):
+    title_text = "Sound"
+
+    def items(self) -> list[Optional[Item]]:
+        return [
+            Item("1", "Speaker Test", self.terminal("speaker-test"),
+                 help="Name each channel of a sound card out loud, one at a time, to check the wiring."),
+            Item("2", "Rattle Test", self.terminal("rattle-test"),
+                 help="Sweep a low tone, and hold it where something in the cabinet buzzes."),
+            SEPARATOR,
+            self.back_item(),
+        ]
 
 
 class TestingVpxTablesScreen(MenuScreen):

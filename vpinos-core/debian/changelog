@@ -1,3 +1,11 @@
+vpinos-core (1.1.68) trixie; urgency=medium
+
+  * Testing > Sound holds Speaker Test (1) and Rattle Test (2), which
+    were Testing items 2 and 3. On a live session, SSH Password
+    Authentication is Testing item 3 again.
+
+ -- Superhac <superhac007@gmail.com>  Tue, 22 Dec 2026 12:52:26 -0600
+
 vpinos-core (1.1.67) trixie; urgency=medium
 
   * Tools > VPX > PuP Layer Editor edits a PuP pack's screens.pup: it

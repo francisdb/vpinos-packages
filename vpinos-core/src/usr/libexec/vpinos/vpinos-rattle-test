@@ -3,7 +3,7 @@
 
   vpinos-rattle-test <node.name> <channels> <positions> <description>
 
-vpinos-menu's Testing > Rattle Test, which picks the sound output (see
+vpinos-menu's Testing > Sound > Rattle Test, which picks the sound output (see
 sound_outputs in vpinos-menu-actions). Asks for a channel, or all of
 them, sweeps it from 20 to 200 Hz, and asks again until Enter.
 
