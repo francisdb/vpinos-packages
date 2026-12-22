@@ -1,3 +1,19 @@
+vpinos-core (1.1.66) trixie; urgency=medium
+
+  * Testing > Rattle Test plays a slow 20-200 Hz sweep on a sound
+    output, to find what buzzes in a cabinet: hold the tone where
+    something rattles, then press on things until it stops. It asks
+    for the output if there is more than one, then for one channel or
+    all of them. Space holds the tone, Left/Right move it 1 Hz, Enter
+    goes on with the sweep, + and - change the volume, q stops. Every
+    sweep starts quiet (-24 dB) and fades in, it never gets louder
+    than -6 dB, and a held tone goes silent 60 seconds after the last
+    key. On a live session, SSH Password Authentication moves to
+    Testing item 4.
+  * Thanks to Francis De Brabandere.
+
+ -- Superhac <superhac007@gmail.com>  Tue, 22 Dec 2026 06:55:31 -0600
+
 vpinos-core (1.1.65) trixie; urgency=medium
 
   * Setup/Configuration > VPX > VPX Addon Plugins offers GMC (Godot

@@ -48,6 +48,17 @@ class SweepTest(unittest.TestCase):
         sweep.key("continue")
         self.assertEqual(sweep.state, "sweep")
 
+    def test_no_key_undoes_a_stop(self):
+        for action in ("hold", "continue", "up", "down", "louder"):
+            sweep = rt.Sweep()
+            run(sweep, 3)
+            sweep.key("quit")
+            sweep.block()
+            sweep.key(action)
+            self.assertEqual(sweep.state, "done", action)
+            run(sweep, 1)
+            self.assertTrue(sweep.finished(), action)
+
     def test_volume_and_tone_stay_in_range(self):
         sweep = rt.Sweep()
         for _ in range(300):

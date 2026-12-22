@@ -86,6 +86,10 @@ class Sweep:
         self.level = 0.0
 
     def key(self, action):
+        if self.state == "done":
+            # Stopping (q, Ctrl+C, or the sweep reached HIGH_HZ): no key
+            # brings the tone back during the fade-out.
+            return
         self.held = 0.0
         if action == "quit":
             self.state = "done"
