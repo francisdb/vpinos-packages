@@ -109,6 +109,10 @@ vpxtool_installed() {
     [ "$(/usr/libexec/vpinos/vpinos-vpxtool-setup.sh status 2>/dev/null)" = installed ]
 }
 
+pup_layer_editor_installed() {
+    [ "$(/usr/libexec/vpinos/vpinos-pup-layer-editor-setup.sh status 2>/dev/null)" = installed ]
+}
+
 pinscape_cross_installed() {
     [ "$(/usr/libexec/vpinos/vpinos-pinscape-cross-setup.sh status 2>/dev/null)" = installed ]
 }
@@ -1025,6 +1029,46 @@ VPXTOOL_HELP
     (cd "$dir" && bash -i)
     trap - INT
     log "vpxtool shell exited"
+}
+
+# Not in the image either (see vpinos-pup-layer-editor-setup.sh), so the
+# first use offers to install it, like vpxtool. It's a Tk program, and Tk
+# has no Wayland backend, so it runs under Xwayland: vpinos-launch's "x11"
+# client (windowed config, maximized, SUPER+Q closes it), like the
+# installer. Started from ~/tables, so its Open dialog starts where the
+# tables (and their PuP packs) are.
+action_pup_layer_editor() {
+    log "selected tools/pup-layer-editor"
+    if ! pup_layer_editor_installed; then
+        echo "The PuP Layer Editor isn't installed (~20 KB download, needs internet)."
+        if ! is_installed; then
+            echo "Live USB: it will be lost on reboot."
+        fi
+        printf "Install it now? [y/N]: "
+        read -r confirm
+        case "$confirm" in
+            y|Y) ;;
+            *) return ;;
+        esac
+        sudo /usr/libexec/vpinos/vpinos-pup-layer-editor-setup.sh install
+        rc=$?
+        log "vpinos-pup-layer-editor-setup.sh exited $rc"
+        if [ "$rc" != 0 ]; then
+            pause
+            return
+        fi
+    fi
+    # Upstream's own installer (install.sh) adds a custom menu entry and a
+    # copy in ~/tools. They still work, but are now a second copy.
+    if [ -e "$HOME/.config/vpinos/menu.d/pup-layer-editor.conf" ]; then
+        echo "Note: the PuP Layer Editor is now a VPinOS package. The copy from its"
+        echo "own installer can go: delete ~/.config/vpinos/menu.d/pup-layer-editor.conf"
+        echo "(its Tools menu entry) and ~/tools/pup_layer_editor.py."
+        pause
+    fi
+    dir="$HOME/tables"
+    [ -d "$dir" ] || dir="$HOME"
+    (cd "$dir" && launch x11 /usr/bin/pup-layer-editor)
 }
 
 # Not in the image either (amd64-only, pulls in WebKitGTK -- see

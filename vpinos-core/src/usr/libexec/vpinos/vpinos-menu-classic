@@ -865,14 +865,21 @@ tools_vpx_submenu() {
         else
             xstate=" (not installed)"
         fi
+        if pup_layer_editor_installed; then
+            pstate=""
+        else
+            pstate=" (not installed)"
+        fi
         echo "1) VPX Editor$estate"
         echo "2) vpxtool$xstate"
+        echo "3) PuP Layer Editor$pstate"
         echo "q) Back"
         echo "=============================="
         choose
         case "$choice" in
             1) action_vpx_editor ;;
             2) action_vpxtool ;;
+            3) action_pup_layer_editor ;;
             q|Q) return ;;
             *) invalid ;;
         esac

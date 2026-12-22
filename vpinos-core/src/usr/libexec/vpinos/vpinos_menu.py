@@ -362,6 +362,12 @@ def vpxtool_state() -> str:
     return "not installed"
 
 
+def pup_layer_editor_state() -> str:
+    if output("/usr/libexec/vpinos/vpinos-pup-layer-editor-setup.sh", "status") == "installed":
+        return ""
+    return "not installed"
+
+
 def pinscape_cross_state() -> str:
     if not is_amd64():
         return "amd64 only"
@@ -887,7 +893,7 @@ class MainScreen(MenuScreen):
             Item("1", "Setup/Configuration", self.open(SetupScreen),
                  help="VPinOS, VPX (VR included) and VPinFE settings."),
             Item("2", "Frontends", self.open(FrontendsScreen), help="VPinFE, or Visual Pinball's own mini-frontend."),
-            Item("3", "Tools", self.open(ToolsScreen), help="System info, VPX Editor, vpxtool and Pinscape-Cross."),
+            Item("3", "Tools", self.open(ToolsScreen), help="System info, VPX Editor, vpxtool, PuP Layer Editor and Pinscape-Cross."),
             Item("4", "Testing", self.open(TestingScreen), help="Try the cabinet out."),
             last,
         ]
@@ -1456,7 +1462,7 @@ class ToolsScreen(MenuScreen):
         return [
             Item("1", "System", self.open(ToolsSystemScreen),
                  help="System info, and resetting a live USB's saved settings."),
-            Item("2", "VPX", self.open(ToolsVpxScreen), help="VPX Editor and vpxtool."),
+            Item("2", "VPX", self.open(ToolsVpxScreen), help="VPX Editor, vpxtool and the PuP Layer Editor."),
             Item("3", "DOF", self.open(ToolsDofScreen), help="Pinscape-Cross, for Pinscape Pico boards."),
             *self.custom_items("tools", 4),
             SEPARATOR,
@@ -1488,6 +1494,8 @@ class ToolsVpxScreen(MenuScreen):
                  help="Edit tables (installs on first use, ~530 MB)."),
             Item("2", "vpxtool", self.terminal("vpxtool"), value=vpxtool_state(),
                  help="Command-line table tools in a shell (installs on first use, ~6 MB)."),
+            Item("3", "PuP Layer Editor", self.terminal("pup-layer-editor"), value=pup_layer_editor_state(),
+                 help="Move and resize the layers of a PuP pack's screens.pup (installs on first use)."),
             SEPARATOR,
             self.back_item(),
         ]

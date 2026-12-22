@@ -1,3 +1,18 @@
+vpinos-core (1.1.67) trixie; urgency=medium
+
+  * Tools > VPX > PuP Layer Editor edits a PuP pack's screens.pup: it
+    shows the layers of each screen over the screen's own image or
+    video, and a layer can be dragged, resized, set by percentage or
+    nudged with the arrow keys, and its Active mode changed. Saving
+    keeps a timestamped backup of the original file. It installs on
+    first use (needs internet) and opens in ~/tables. If you installed
+    it before with its own install.sh, delete
+    ~/.config/vpinos/menu.d/pup-layer-editor.conf and
+    ~/tools/pup_layer_editor.py.
+  * Thanks to dvdfloow for the PuP Layer Editor.
+
+ -- Superhac <superhac007@gmail.com>  Tue, 22 Dec 2026 12:12:51 -0600
+
 vpinos-core (1.1.66) trixie; urgency=medium
 
   * Testing > Rattle Test plays a slow 20-200 Hz sweep on a sound

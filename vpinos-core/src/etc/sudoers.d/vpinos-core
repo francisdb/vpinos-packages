@@ -96,6 +96,11 @@
 # script, which only ever installs the vpxtool package.
 %sudo ALL=(ALL) NOPASSWD: /usr/libexec/vpinos/vpinos-vpxtool-setup.sh
 
+# vpinos-menu's Tools > VPX > PuP Layer Editor option, when it isn't
+# installed yet -- same as vpxtool's rule above: scoped to this one
+# dedicated script, which only ever installs the pup-layer-editor package.
+%sudo ALL=(ALL) NOPASSWD: /usr/libexec/vpinos/vpinos-pup-layer-editor-setup.sh
+
 # vpinos-menu's Tools > DOF > Pinscape-Cross option, when Pinscape-Cross isn't
 # installed yet -- same as VPX Editor's rule above: scoped to this one
 # dedicated script, which only ever installs the pinscape-cross package.
