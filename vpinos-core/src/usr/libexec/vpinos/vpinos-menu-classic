@@ -699,13 +699,14 @@ testing_submenu() {
         echo "=============================="
         echo "1) VPX Tables"
         echo "2) Speaker Test"
+        echo "3) Rattle Test"
         if ! is_installed; then
             if [ -e /etc/ssh/sshd_config.d/99-vpinos-live-testing.conf ]; then
                 sshacur=on
             else
                 sshacur=off
             fi
-            echo "3) SSH Password Authentication: $sshacur"
+            echo "4) SSH Password Authentication: $sshacur"
         fi
         echo "q) Back"
         echo "=============================="
@@ -713,7 +714,8 @@ testing_submenu() {
         case "$choice" in
             1) testing_vpx_tables_submenu ;;
             2) action_speaker_test ;;
-            3) if is_installed; then invalid; else ssh_password_auth_submenu; fi ;;
+            3) action_rattle_test ;;
+            4) if is_installed; then invalid; else ssh_password_auth_submenu; fi ;;
             q|Q) return ;;
             *) invalid ;;
         esac

@@ -35,6 +35,7 @@ Depends: ${misc:Depends},
          7zip,
          unrar,
          alsa-utils,
+         pipewire-bin,
          wayland-utils
 Description: VPinOS cabinet customizations
  The parts of VPinOS that make a Debian system a pinball cabinet: the

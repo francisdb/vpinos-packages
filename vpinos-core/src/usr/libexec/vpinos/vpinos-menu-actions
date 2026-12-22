@@ -794,22 +794,18 @@ sound_outputs() {
     done
 }
 
-# Plays each channel of one sound output in turn, with speaker-test's
-# spoken names ("Front Left", ...; noise on LFE), to check the wiring
-# outside of VPX. With more than one output it asks which first. It
-# plays to the output as it is set up now: a card switched off, or
-# left on a stereo profile, is set in VPinOS Configuration's Sound
-# Output.
-action_speaker_test() {
-    log "selected testing/speaker-test"
+# Asks which sound output to test, when there is more than one, and sets
+# name, channels, positions and desc to it. Fails when there is none or
+# none was picked. $1 is the test's name in the log.
+pick_sound_output() {
     outputs=$(sound_outputs)
     count=$(printf '%s' "$outputs" | grep -c .)
     if [ "$count" = 0 ]; then
         echo "No sound outputs found. A sound card that is switched off has none:"
         echo "pick its profile in VPinOS Configuration (Sound Output)."
-        log "speaker-test: no sound outputs"
+        log "$1: no sound outputs"
         pause
-        return
+        return 1
     fi
     if [ "$count" = 1 ]; then
         pick=1
@@ -821,10 +817,10 @@ action_speaker_test() {
         printf "Which one? [1-%s, Enter to cancel]: " "$count"
         read -r pick
         case "$pick" in
-            ''|*[!0-9]*) return ;;
+            ''|*[!0-9]*) return 1 ;;
         esac
         if [ "$pick" -lt 1 ] || [ "$pick" -gt "$count" ]; then
-            return
+            return 1
         fi
     fi
     line=$(printf '%s\n' "$outputs" | sed -n "${pick}p")
@@ -832,6 +828,17 @@ action_speaker_test() {
     channels=$(printf '%s' "$line" | cut -f2)
     positions=$(printf '%s' "$line" | cut -f3)
     desc=$(printf '%s' "$line" | cut -f4)
+}
+
+# Plays each channel of one sound output in turn, with speaker-test's
+# spoken names ("Front Left", ...; noise on LFE), to check the wiring
+# outside of VPX. With more than one output it asks which first. It
+# plays to the output as it is set up now: a card switched off, or
+# left on a stereo profile, is set in VPinOS Configuration's Sound
+# Output.
+action_speaker_test() {
+    log "selected testing/speaker-test"
+    pick_sound_output speaker-test || return
     # speaker-test names the channels from the map it is given; without
     # one, anything but its own 8-channel order comes out wrong or
     # "Unknown". Pro Audio's AUX0... have no ALSA names, so those go
@@ -873,6 +880,30 @@ action_speaker_test() {
             *) return ;;
         esac
     done
+}
+
+# A slow, low sweep on one sound output, to find what buzzes in the
+# cabinet; vpinos-rattle-test asks which channel and has the keys.
+action_rattle_test() {
+    log "selected testing/rattle-test"
+    pick_sound_output rattle-test || return
+    trace=$(tr -d - </proc/sys/kernel/random/uuid)
+    started=$(date +%s)
+    log "rattle-test $trace: started on $name, $channels channels ($positions)"
+    # Ctrl+C is vpinos-rattle-test's, not the menu's: see action_speaker_test.
+    trap 'true' INT
+    /usr/libexec/vpinos/vpinos-rattle-test "$name" "$channels" "$positions" "$desc"
+    rc=$?
+    trap - INT
+    if [ "$rc" = 0 ]; then
+        outcome=completed
+    else
+        outcome="failed (exit $rc)"
+    fi
+    log "rattle-test $trace: $outcome on $name after $(($(date +%s) - started)) s"
+    if [ "$rc" != 0 ]; then
+        pause
+    fi
 }
 
 # Live CD only -- lets you SSH in with a password instead of a key, for
