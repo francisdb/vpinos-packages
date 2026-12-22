@@ -1422,10 +1422,12 @@ class TestingScreen(MenuScreen):
                  help="The example table, and tables that test the speakers and DOF toys."),
             Item("2", "Speaker Test", self.terminal("speaker-test"),
                  help="Name each channel of a sound card out loud, one at a time, to check the wiring."),
+            Item("3", "Rattle Test", self.terminal("rattle-test"),
+                 help="Sweep a low tone, and hold it where something in the cabinet buzzes."),
         ]
         if not is_installed():
             items += [
-                Item("3", "SSH Password Authentication", self.open(SshPasswordAuthScreen),
+                Item("4", "SSH Password Authentication", self.open(SshPasswordAuthScreen),
                      value=ssh_password_auth(), help="Allow SSH logins with a password while testing."),
             ]
         return items + [SEPARATOR, self.back_item()]
