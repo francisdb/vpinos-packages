@@ -279,7 +279,12 @@ def screen_sizes(ini, displays):
     for display, _ in displays:
         if display == "playfield":
             continue
-        monitor = workspaces.get(DISPLAY_WORKSPACE.get(display, 0))
+        workspace = DISPLAY_WORKSPACE.get(display, 0)
+        # Table + Backglass, no DMD screen: Score View's window is on the
+        # Backglass screen (vpinos-config's scoreview_workspace).
+        if display == "scoreview" and 3 not in workspaces and 2 in workspaces:
+            workspace = 2
+        monitor = workspaces.get(workspace)
         if monitor and monitor in live:
             sizes[display] = live[monitor] + ("%s (Hyprland)" % monitor,)
             continue

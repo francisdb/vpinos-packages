@@ -161,6 +161,24 @@ EOF
                 touch "$STAMPS/table-rotation-all-programs"
             fi
 
+            # Score View on Table + Backglass (core 1.1.70): VPX's Score
+            # View window went to workspace 3, which is on no screen
+            # without a DMD role, so it opened on the playfield. Cabinets
+            # set up before this get the windowrule pointed at the
+            # Backglass screen here, as `vpinos` so hyprland.conf keeps
+            # its owner. Once, ever (stamped like seed); the next Save in
+            # VPinOS Configuration does the same.
+            if [ ! -e "$STAMPS/scoreview-backglass-screen" ]; then
+                home=$(getent passwd vpinos | cut -d: -f6)
+                if [ -d "$home" ] && [ -f /etc/vpinos/hyprland.conf ]; then
+                    runuser -u vpinos -- env HOME="$home" \
+                        python3 -B /usr/bin/vpinos-config --sync-scoreview-rule \
+                        || echo "vpinos-core: couldn't set the Score View window rule -- Save in VPinOS Configuration does it" >&2
+                fi
+                mkdir -p "$STAMPS"
+                touch "$STAMPS/scoreview-backglass-screen"
+            fi
+
             # The menu, launcher and fetch service append to these as
             # `vpinos`; a non-root process can append to an existing
             # writable file in /var/log but can't create one there.

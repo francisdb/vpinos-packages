@@ -381,6 +381,53 @@ def build_workspace_lines(role_to_monitor):
     return lines
 
 
+# The workspace VPX's Score View window goes to: the `workspace =` line
+# of hyprland.conf's dmd-vpinball-screen windowrule. 3, the DMD screen's,
+# when a screen has the DMD role. With Table + Backglass and no DMD
+# screen, 2, the Backglass screen's: workspace 3 is on no monitor there,
+# so Hyprland opened it on the focused one, the playfield, under the
+# table, and the second screen stayed black until ScoreView's display was
+# picked again in VPX's F12 menu (core 1.1.70). A B2S with the DMD inlaid
+# has ScoreView off, so no window ever matches the rule; a second screen
+# used for ScoreView alone (Spike 2 LCD, a virtual DMD) gets the window.
+SCOREVIEW_RULE = "dmd-vpinball-screen"
+
+
+def scoreview_workspace(roles):
+    if "DMD" in roles:
+        return ROLE_WORKSPACE["DMD"]
+    if "Backglass" in roles:
+        return ROLE_WORKSPACE["Backglass"]
+    return ROLE_WORKSPACE["DMD"]
+
+
+def set_scoreview_rule(content, workspace):
+    # The windowrule block named SCOREVIEW_RULE gets `workspace =
+    # <workspace>`, keeping `silent` and everything else in it. Content
+    # without that block (removed by hand) comes back unchanged.
+    m = re.search(rf"^[ \t]*name[ \t]*=[ \t]*{re.escape(SCOREVIEW_RULE)}[ \t]*$", content, re.MULTILINE)
+    if not m:
+        return content
+    end = content.find("}", m.end())
+    end = len(content) if end == -1 else end
+    block = re.sub(r"^([ \t]*workspace[ \t]*=[ \t]*)\d+", rf"\g<1>{workspace}",
+                   content[m.end():end], count=1, flags=re.MULTILINE)
+    return content[:m.end()] + block + content[end:]
+
+
+def save_scoreview_rule(roles):
+    # Written only when it changes, so Hyprland doesn't reload for
+    # nothing. True when it did.
+    with open(HYPRLAND_CONF) as f:
+        content = f.read()
+    new_content = set_scoreview_rule(content, scoreview_workspace(roles))
+    if new_content == content:
+        return False
+    with open(HYPRLAND_CONF, "w") as f:
+        f.write(new_content)
+    return True
+
+
 def parse_existing_roles():
     # Pre-fills each monitor's dropdown from whatever's already saved in
     # hyprland.conf, so reopening this tool doesn't lose a prior choice.
@@ -916,14 +963,20 @@ def vpx_display_values(role_to_monitor, ids):
     # is blanked, so VPX uses the primary display rather than an id left
     # over from an earlier layout. A role whose monitor wayland-info
     # didn't list is left out (kept as it is) and named in `missing`.
+    # With no DMD screen, ScoreView's display is the Backglass screen,
+    # where its window goes (scoreview_workspace), so VPX asks for the
+    # screen it ends up on.
+    monitors = dict(role_to_monitor)
+    if "DMD" not in monitors and "Backglass" in monitors:
+        monitors["DMD"] = monitors["Backglass"]
     values, missing = {}, []
     for role, section_key in VPX_DISPLAY_KEY.items():
-        name = role_to_monitor.get(role)
+        name = monitors.get(role)
         if not name:
             values[section_key] = ""
         elif name in ids:
             values[section_key] = ids[name]
-        else:
+        elif name not in missing:
             missing.append(name)
     return values, missing
 
@@ -1050,16 +1103,34 @@ def parse_existing_screen_field(key):
     return m.group(1) if m else ""
 
 
+def scoreview_output_for(roles, previous_roles):
+    # ScoreViewOutput to write, or None to keep VPX's own. On with a DMD
+    # screen. Table + Backglass is kept as the user set it in VPX (core
+    # 1.1.70): off for a B2S with the DMD inlaid, on for a second screen
+    # used for ScoreView alone (the Score View window goes to the
+    # Backglass screen, scoreview_workspace) -- except right after a DMD
+    # screen was removed, when it's turned off so a fullscreen Score View
+    # doesn't cover the backglass. Off with no second screen.
+    if "DMD" in roles:
+        return 1
+    if "Backglass" in roles and "DMD" not in previous_roles:
+        return None
+    return 0
+
+
 def save_vpinball_settings(
     mode, role_to_monitor, cabinet_autofit_mode=None, screen_fields=None,
     sync_mode=None, max_framerate=None, max_prerendered_frames=None,
+    previous_roles=None,
 ):
     ensure_vpinballx_ini()
     with open(VPX_INI_PATH) as f:
         content = f.read()
     content = set_ini_value(content, "BGSet", 1 if mode == "Cabinet" else 0)
     content = set_ini_value(content, "BackglassOutput", 1 if "Backglass" in role_to_monitor else 0)
-    content = set_ini_value(content, "ScoreViewOutput", 1 if "DMD" in role_to_monitor else 0)
+    scoreview_output = scoreview_output_for(role_to_monitor, previous_roles or ())
+    if scoreview_output is not None:
+        content = set_ini_value(content, "ScoreViewOutput", scoreview_output)
     # Fixed defaults every cabinet should have, regardless of
     # Desktop/Cabinet mode or which roles are assigned -- requested
     # directly, not derived from any other setting here. Not part of
@@ -1450,9 +1521,13 @@ class App:
             return {"error": "ERROR: Table Screen Rotation needs a monitor assigned the Table role."}
 
         lines = build_workspace_lines(role_to_monitor)
+        # Read before the block is rewritten: save_vpinball_settings
+        # turns ScoreView off only when a DMD screen was just removed.
+        previous_roles = set(parse_existing_roles().values())
         try:
             save_workspace_lines(lines)
             save_vpinfe_window_rules()
+            save_scoreview_rule(role_to_monitor)
         except OSError as exc:
             return {"error": f"ERROR saving hyprland.conf: {exc}"}
         except RuntimeError as exc:
@@ -1503,6 +1578,7 @@ class App:
                 sync_mode=body.get("syncMode"),
                 max_framerate=body.get("maxFramerate") or "",
                 max_prerendered_frames=body.get("maxPrerenderedFrames"),
+                previous_roles=previous_roles,
             )
         except (OSError, RuntimeError) as exc:
             return {"error": f"Saved hyprland.conf, but ERROR saving VPinballX.ini: {exc}"}
@@ -1741,7 +1817,23 @@ def main():
     # 1.1.57, whose VPX and VPinFE still rotate the playfield themselves
     # and would otherwise turn an already-portrait screen a second time.
     parser.add_argument("--sync-table-rotation", action="store_true")
+    # No window, no Hyprland: points the Score View windowrule at the
+    # workspace the saved roles call for (scoreview_workspace). The
+    # postinst runs it once, as `vpinos`, so Table + Backglass cabinets
+    # set up before core 1.1.70 get it without a Save.
+    parser.add_argument("--sync-scoreview-rule", action="store_true")
     args = parser.parse_args()
+
+    if args.sync_scoreview_rule:
+        roles = set(parse_existing_roles().values())
+        try:
+            changed = save_scoreview_rule(roles)
+        except OSError as exc:
+            print(f"vpinos-config: ERROR setting the Score View window rule: {exc}", file=sys.stderr)
+            sys.exit(1)
+        if changed:
+            print(f"vpinos-config: Score View window goes to workspace {scoreview_workspace(roles)}")
+        return
 
     if args.sync_table_rotation:
         transform = parse_table_rotation()

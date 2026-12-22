@@ -1,3 +1,18 @@
+vpinos-core (1.1.70) trixie; urgency=medium
+
+  * Two-screen cabinets (Table + Backglass roles): Visual Pinball's
+    ScoreView window now opens on the Backglass screen. It used to open
+    on the playfield, under the table, so a ScoreView or virtual DMD on
+    the second screen stayed black until its display was picked again
+    in F12 > Display > ScoreView. Update VPinOS fixes it on existing
+    cabinets; no Save needed.
+  * VPinOS Configuration no longer turns ScoreView off on a Table +
+    Backglass cabinet: it keeps what you set in Visual Pinball. It still
+    turns it off right after a DMD screen is removed, so a B2S
+    backglass isn't covered.
+
+ -- Superhac <superhac007@gmail.com>  Tue, 22 Dec 2026 15:18:29 -0600
+
 vpinos-core (1.1.69) trixie; urgency=medium
 
   * Tools > DOF > PinOne Config Tool configures a PinOne or PinOneX

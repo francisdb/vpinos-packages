@@ -97,10 +97,26 @@ class SaveDisplayIds(unittest.TestCase):
         self.assertEqual(ini_value(content, "ScoreView", "Priority.PUP"), "3")
 
     def test_an_unassigned_role_is_blanked(self):
-        old = VPX_INI.replace("ScoreViewDisplay = ", "ScoreViewDisplay = Old Screen [1, 2]")
-        content, _ = self.save({"Table": "DP-2", "Backglass": "DP-3"}, old)
-        self.assertEqual(ini_value(content, "ScoreView", "ScoreViewDisplay"), "")
+        old = VPX_INI.replace("BackglassDisplay = ", "BackglassDisplay = Old Screen [1, 2]")
+        content, _ = self.save({"Table": "DP-2", "DMD": "HDMI-A-1"}, old)
+        self.assertEqual(ini_value(content, "Backglass", "BackglassDisplay"), "")
         self.assertEqual(ini_value(content, "Player", "PlayfieldDisplay"), LG)
+
+    def test_scoreview_follows_the_backglass_screen_without_a_dmd_screen(self):
+        old = VPX_INI.replace("ScoreViewDisplay = ", "ScoreViewDisplay = Old Screen [1, 2]")
+        content, missing = self.save({"Table": "DP-2", "Backglass": "DP-3"}, old)
+        self.assertEqual(missing, [])
+        self.assertEqual(ini_value(content, "ScoreView", "ScoreViewDisplay"), ANCOR)
+        self.assertEqual(ini_value(content, "Backglass", "BackglassDisplay"), ANCOR)
+
+    def test_table_only_blanks_scoreview(self):
+        old = VPX_INI.replace("ScoreViewDisplay = ", "ScoreViewDisplay = Old Screen [1, 2]")
+        content, _ = self.save({"Table": "DP-2"}, old)
+        self.assertEqual(ini_value(content, "ScoreView", "ScoreViewDisplay"), "")
+
+    def test_a_missing_backglass_monitor_is_reported_once(self):
+        _, missing = self.save({"Table": "DP-2", "Backglass": "DP-9"})
+        self.assertEqual(missing, ["DP-9"])
 
     def test_a_monitor_wayland_info_doesnt_list_is_kept_and_reported(self):
         old = VPX_INI.replace("BackglassDisplay = ", "BackglassDisplay = Kept [1, 2]")
