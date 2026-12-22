@@ -117,6 +117,10 @@ pinscape_cross_installed() {
     [ "$(/usr/libexec/vpinos/vpinos-pinscape-cross-setup.sh status 2>/dev/null)" = installed ]
 }
 
+pinone_config_tool_installed() {
+    [ "$(/usr/libexec/vpinos/vpinos-pinone-config-tool-setup.sh status 2>/dev/null)" = installed ]
+}
+
 ssf_test_table_installed() {
     [ "$(/usr/libexec/vpinos/vpinos-ssf-test-table-setup.sh status 2>/dev/null)" = installed ]
 }
@@ -1108,6 +1112,44 @@ action_pinscape_cross() {
         fi
     fi
     launch windowed /usr/bin/pinscape-cross
+}
+
+# Not in the image either (amd64-only, see
+# vpinos-pinone-config-tool-setup.sh), so the first use offers to install
+# it, like Pinscape-Cross. /usr/bin/pinone-config-tool runs upstream's
+# AppImage (through libfuse2) with --no-sandbox. It's Electron 32, launched
+# like VPX Editor: vpinos-launch's "windowed" client, maximized, SUPER+Q
+# closes it, and --ozone-platform=wayland because the windowed client gets
+# no DISPLAY, so a fallback to X11 would just fail to open.
+action_pinone_config_tool() {
+    log "selected tools/pinone-config-tool"
+    if [ "$(dpkg --print-architecture)" != amd64 ]; then
+        echo "The PinOne Config Tool is only available for amd64 (this is $(dpkg --print-architecture))."
+        pause
+        return
+    fi
+    if ! pinone_config_tool_installed; then
+        echo "The PinOne Config Tool isn't installed (~135 MB download, needs internet)."
+        if ! is_installed; then
+            echo "Live USB: it will be lost on reboot."
+        fi
+        printf "Install it now? [y/N]: "
+        read -r confirm
+        case "$confirm" in
+            y|Y) ;;
+            *) return ;;
+        esac
+        # Runs straight in this tty, like VR > Setup -- no Hyprland
+        # needed, and the apt output stays visible.
+        sudo /usr/libexec/vpinos/vpinos-pinone-config-tool-setup.sh install
+        rc=$?
+        log "vpinos-pinone-config-tool-setup.sh exited $rc"
+        if [ "$rc" != 0 ]; then
+            pause
+            return
+        fi
+    fi
+    launch windowed /usr/bin/pinone-config-tool --ozone-platform=wayland
 }
 
 # Live USB with saved settings only. Clears them and reboots: the next

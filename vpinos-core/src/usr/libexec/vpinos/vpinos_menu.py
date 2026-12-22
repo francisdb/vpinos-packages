@@ -376,6 +376,14 @@ def pinscape_cross_state() -> str:
     return "not installed"
 
 
+def pinone_config_tool_state() -> str:
+    if not is_amd64():
+        return "amd64 only"
+    if output("/usr/libexec/vpinos/vpinos-pinone-config-tool-setup.sh", "status") == "installed":
+        return ""
+    return "not installed"
+
+
 def ssf_test_table_state() -> str:
     if output("/usr/libexec/vpinos/vpinos-ssf-test-table-setup.sh", "status") == "installed":
         return ""
@@ -893,7 +901,7 @@ class MainScreen(MenuScreen):
             Item("1", "Setup/Configuration", self.open(SetupScreen),
                  help="VPinOS, VPX (VR included) and VPinFE settings."),
             Item("2", "Frontends", self.open(FrontendsScreen), help="VPinFE, or Visual Pinball's own mini-frontend."),
-            Item("3", "Tools", self.open(ToolsScreen), help="System info, VPX Editor, vpxtool, PuP Layer Editor and Pinscape-Cross."),
+            Item("3", "Tools", self.open(ToolsScreen), help="System info, VPX Editor, vpxtool, PuP Layer Editor, Pinscape-Cross and the PinOne Config Tool."),
             Item("4", "Testing", self.open(TestingScreen), help="Try the cabinet out."),
             last,
         ]
@@ -1475,7 +1483,7 @@ class ToolsScreen(MenuScreen):
             Item("1", "System", self.open(ToolsSystemScreen),
                  help="System info, and resetting a live USB's saved settings."),
             Item("2", "VPX", self.open(ToolsVpxScreen), help="VPX Editor, vpxtool and the PuP Layer Editor."),
-            Item("3", "DOF", self.open(ToolsDofScreen), help="Pinscape-Cross, for Pinscape Pico boards."),
+            Item("3", "DOF", self.open(ToolsDofScreen), help="Pinscape-Cross and the PinOne Config Tool, for cabinet boards."),
             *self.custom_items("tools", 4),
             SEPARATOR,
             self.back_item(),
@@ -1520,6 +1528,8 @@ class ToolsDofScreen(MenuScreen):
         return [
             Item("1", "Pinscape-Cross", self.terminal("pinscape-cross"), value=pinscape_cross_state(),
                  help="Configure a Pinscape Pico board (installs on first use, up to ~180 MB)."),
+            Item("2", "PinOne Config Tool", self.terminal("pinone-config-tool"), value=pinone_config_tool_state(),
+                 help="Configure a PinOne board (installs on first use, ~135 MB)."),
             SEPARATOR,
             self.back_item(),
         ]

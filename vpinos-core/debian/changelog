@@ -1,3 +1,14 @@
+vpinos-core (1.1.69) trixie; urgency=medium
+
+  * Tools > DOF > PinOne Config Tool configures a PinOne or PinOneX
+    controller board and updates its firmware (amd64 only). It installs
+    on first use (~135 MB, needs internet) and opens in a window;
+    SUPER+Q closes it. Update VPinOS keeps it at upstream's latest
+    release. ESP32 boards can't be flashed with it on Linux.
+  * Thanks to philipellisis for the PinOne Config Tool.
+
+ -- Superhac <superhac007@gmail.com>  Tue, 22 Dec 2026 13:03:05 -0600
+
 vpinos-core (1.1.68) trixie; urgency=medium
 
   * Testing > Sound holds Speaker Test (1) and Rattle Test (2), which

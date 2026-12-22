@@ -917,12 +917,21 @@ tools_dof_submenu() {
         else
             pstate=" (not installed)"
         fi
+        if [ "$(dpkg --print-architecture)" != amd64 ]; then
+            ostate=" (amd64 only)"
+        elif pinone_config_tool_installed; then
+            ostate=""
+        else
+            ostate=" (not installed)"
+        fi
         echo "1) Pinscape-Cross$pstate"
+        echo "2) PinOne Config Tool$ostate"
         echo "q) Back"
         echo "=============================="
         choose
         case "$choice" in
             1) action_pinscape_cross ;;
+            2) action_pinone_config_tool ;;
             q|Q) return ;;
             *) invalid ;;
         esac

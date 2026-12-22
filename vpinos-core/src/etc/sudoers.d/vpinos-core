@@ -106,6 +106,11 @@
 # dedicated script, which only ever installs the pinscape-cross package.
 %sudo ALL=(ALL) NOPASSWD: /usr/libexec/vpinos/vpinos-pinscape-cross-setup.sh
 
+# vpinos-menu's Tools > DOF > PinOne Config Tool option, when it isn't
+# installed yet -- same as Pinscape-Cross's rule above: scoped to this one
+# dedicated script, which only ever installs the pinone-config-tool package.
+%sudo ALL=(ALL) NOPASSWD: /usr/libexec/vpinos/vpinos-pinone-config-tool-setup.sh
+
 # vpinos-menu's Setup/Configuration > VPX > VPX Addon Plugins, installing or removing an
 # optional VPX plugin package through apt. Arguments are allowed (the
 # operation and the plugin id), but the script only accepts an id that has
