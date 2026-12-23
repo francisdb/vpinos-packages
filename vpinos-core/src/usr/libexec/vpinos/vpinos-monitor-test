@@ -1,0 +1,202 @@
+#!/usr/bin/python3
+"""Shows a test pattern on every screen at once, with the screen's name.
+
+  vpinos-launch monitor-test /usr/libexec/vpinos/vpinos-monitor-test
+
+vpinos-menu's Testing > Monitor Test. Each screen names its role from
+VPinOS Configuration (Table, Backglass, DMD), its connector, the monitor
+and the mode it runs in. Any key or a click closes all of them.
+
+Tkinter through Xwayland, like vpinos_sysinfo.py. hyprland.conf's kiosk
+mode makes every window fullscreen; this only puts one on each screen.
+"""
+
+import glob
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+import uuid
+
+HYPRLAND_CONF = "/etc/vpinos/hyprland.conf"
+# The workspace vpinos-config gives each role (ROLE_WORKSPACE there).
+WORKSPACE_ROLES = {1: "Table", 2: "Backglass", 3: "DMD"}
+TITLE = "VPinOS Monitor Test"
+TIMEOUT = 10.0
+
+BARS = ("#ffffff", "#ffff00", "#00ffff", "#00ff00", "#ff00ff", "#ff0000", "#0000ff", "#000000")
+GRAYS = 16
+
+
+def parse_roles(conf):
+    """Connector name -> role, from the `workspace = N, monitor:NAME`
+    lines vpinos-config saves."""
+    roles = {}
+    for number, name in re.findall(r"^\s*workspace\s*=\s*(\d+)\s*,\s*monitor:([^\s,]+)", conf, re.MULTILINE):
+        if int(number) in WORKSPACE_ROLES:
+            roles[name] = WORKSPACE_ROLES[int(number)]
+    return roles
+
+
+def describe(mon, roles):
+    """The lines shown on a screen, the first one large. mon is an entry
+    of `hyprctl -j monitors`, whose width and height are unrotated."""
+    mode = f"{mon['width']} x {mon['height']} at {mon['refreshRate']:.2f} Hz"
+    # Transforms 4-7 are 0-3 mirrored.
+    degrees = mon.get("transform", 0) % 4 * 90
+    if degrees:
+        mode += f", rotated {degrees} degrees"
+    return [
+        roles.get(mon["name"], "No role"),
+        mon["name"],
+        mon.get("description") or "Unknown monitor",
+        mode,
+    ]
+
+
+def hyprctl(*args):
+    proc = subprocess.run(["hyprctl", *args], capture_output=True, text=True, timeout=10)
+    if proc.returncode != 0:
+        raise RuntimeError(f"hyprctl {' '.join(args)}: {proc.stderr.strip() or proc.stdout.strip()}")
+    return proc.stdout
+
+
+def hyprland_instance():
+    """The running session's directory name, or None. Stopped sessions
+    leave theirs behind; the lock's second line is the Wayland socket."""
+    locks = glob.glob(os.path.join(os.environ["XDG_RUNTIME_DIR"], "hypr/*/hyprland.lock"))
+    for lock in sorted(locks, key=os.path.getmtime, reverse=True):
+        with open(lock, encoding="utf-8") as f:
+            if os.environ["WAYLAND_DISPLAY"] in f.read().split():
+                return os.path.basename(os.path.dirname(lock))
+    return None
+
+
+def xwayland_display():
+    # Hyprland also has an X0_ next to X0.
+    sockets = [s for s in glob.glob("/tmp/.X11-unix/X*") if re.fullmatch(r"X\d+", os.path.basename(s))]
+    return ":" + os.path.basename(max(sockets, key=os.path.getmtime))[1:] if sockets else None
+
+
+def connect_to_hyprland():
+    """Sets what hyprctl and Tk need to find this session: vpinos-launch
+    gives its clients WAYLAND_DISPLAY only, as soon as that is up."""
+    deadline = time.monotonic() + TIMEOUT
+    for variable, find in (("HYPRLAND_INSTANCE_SIGNATURE", hyprland_instance), ("DISPLAY", xwayland_display)):
+        while not os.environ.get(variable):
+            value = find()
+            if value:
+                os.environ[variable] = value
+            elif time.monotonic() > deadline:
+                raise RuntimeError(f"{variable} not found after {TIMEOUT:.0f} s")
+            else:
+                time.sleep(0.1)
+
+
+def draw(canvas, width, height, lines):
+    canvas.delete("all")
+    short = min(width, height)
+    # Grid squares, centered, so a stretched picture shows.
+    step = max(short // 12, 1)
+    for x in range(width // 2 % step, width, step):
+        canvas.create_line(x, 0, x, height, fill="#404040")
+    for y in range(height // 2 % step, height, step):
+        canvas.create_line(0, y, width, y, fill="#404040")
+    # Full-strength colors above the text, black to white below it.
+    left, right = width * 0.1, width * 0.9
+    band = height * 0.12
+    for top, colors in (
+        (height * 0.1, BARS),
+        (height * 0.78, [f"#{v:02x}{v:02x}{v:02x}" for v in (round(i * 255 / (GRAYS - 1)) for i in range(GRAYS))]),
+    ):
+        each = (right - left) / len(colors)
+        for i, color in enumerate(colors):
+            canvas.create_rectangle(left + i * each, top, left + (i + 1) * each, top + band, fill=color, width=0)
+        canvas.create_rectangle(left, top, right, top + band, outline="#808080")
+    radius = short * 0.48
+    canvas.create_oval(width / 2 - radius, height / 2 - radius, width / 2 + radius, height / 2 + radius,
+                       outline="#808080", width=2)
+    # The outermost pixels: a side that is missing is cut off by the monitor.
+    canvas.create_rectangle(0, 0, width - 1, height - 1, outline="#ff0000")
+    canvas.create_rectangle(4, 4, width - 5, height - 5, outline="#ffffff")
+
+    canvas.create_rectangle(width * 0.1, height * 0.27, width * 0.9, height * 0.73, fill="#000000", outline="#808080")
+    # Negative font sizes are pixels.
+    sizes = [short // 8, short // 14] + [short // 28] * (len(lines) - 2) + [short // 36]
+    y = 0
+    for text, size in zip([*lines, "Press any key to close"], sizes):
+        item = canvas.create_text(width / 2, y, text=text, fill="#ffffff", font=("DejaVu Sans", -size),
+                                  width=width * 0.76, justify="center", anchor="n", tags="text")
+        # Below what is really there: a long line wraps.
+        y = canvas.bbox(item)[3] + size * 0.3
+    top, bottom = canvas.bbox("text")[1::2]
+    canvas.move("text", 0, (height - top - bottom) / 2)
+
+
+def place(root, title, mon):
+    """Waits for the window called title and makes sure it is on mon."""
+    deadline = time.monotonic() + TIMEOUT
+    while time.monotonic() < deadline:
+        root.update()
+        for client in json.loads(hyprctl("-j", "clients")):
+            if client["title"] == title and client["mapped"]:
+                if client["monitor"] == mon["id"]:
+                    return
+                hyprctl("dispatch", "movetoworkspacesilent",
+                        f"{mon['activeWorkspace']['id']},address:{client['address']}")
+        time.sleep(0.05)
+    raise RuntimeError(f"no window on {mon['name']} after {TIMEOUT:.0f} s")
+
+
+def show(monitors, roles):
+    import tkinter as tk
+
+    root = tk.Tk()
+    root.withdraw()
+
+    def close(_event=None):
+        root.quit()
+
+    root.bind_all("<KeyPress>", close)
+    root.bind_all("<ButtonPress>", close)
+    for mon in monitors:
+        title = f"{TITLE} {mon['name']}"
+        hyprctl("dispatch", "focusmonitor", mon["name"])
+        window = tk.Toplevel(root, bg="#000000", cursor="none")
+        window.title(title)
+        window.protocol("WM_DELETE_WINDOW", close)
+        canvas = tk.Canvas(window, bg="#000000", highlightthickness=0)
+        canvas.pack(fill="both", expand=True)
+        canvas.bind("<Configure>", lambda event, lines=describe(mon, roles):
+                    draw(event.widget, event.width, event.height, lines))
+        place(root, title, mon)
+    root.mainloop()
+
+
+def main():
+    trace = uuid.uuid4().hex
+    started = time.monotonic()
+    print(f"monitor-test {trace}: started", flush=True)
+    try:
+        connect_to_hyprland()
+        monitors = json.loads(hyprctl("-j", "monitors"))
+        try:
+            with open(HYPRLAND_CONF, encoding="utf-8") as f:
+                roles = parse_roles(f.read())
+        except OSError:
+            roles = {}
+        for mon in monitors:
+            print(f"monitor-test {trace}: showing {', '.join(describe(mon, roles))}", flush=True)
+        show(monitors, roles)
+    except Exception as exc:
+        print(f"monitor-test {trace}: failed after {time.monotonic() - started:.0f} s: {exc}", flush=True)
+        return 1
+    print(f"monitor-test {trace}: completed on {len(monitors)} screens after {time.monotonic() - started:.0f} s",
+          flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

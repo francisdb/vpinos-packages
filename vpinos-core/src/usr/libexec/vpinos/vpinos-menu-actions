@@ -914,6 +914,12 @@ action_rattle_test() {
     fi
 }
 
+# A test pattern on every screen, each naming itself.
+action_monitor_test() {
+    log "selected testing/monitor-test"
+    launch monitor-test /usr/libexec/vpinos/vpinos-monitor-test
+}
+
 # Live CD only -- lets you SSH in with a password instead of a key, for
 # debugging from a machine that hasn't got this cabinet's key set up.
 # Off by default; writes/removes a drop-in via
