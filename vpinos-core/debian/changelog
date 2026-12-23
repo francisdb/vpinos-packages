@@ -1,3 +1,33 @@
+vpinos-core (1.1.71) trixie; urgency=medium
+
+  * Testing > Monitor Test shows a test pattern on every screen at once:
+    colour bars, gray steps, a circle and a red line along the edge.
+    Each screen names its role from VPinOS Configuration, its
+    connector, the monitor and its resolution, refresh rate and
+    rotation. Any key or a click closes it. On a live session, SSH
+    Password Authentication is now Testing item 4.
+  * Testing > Sound > Speaker Test is now interactive: it plays noise
+    bursts or a steady tone on one speaker at a time, and shows where
+    that speaker is and the pitch next to the typical ranges of bass
+    shakers, subwoofers, exciters and speakers. Left/Right picks the
+    speaker, n plays noise, b/m/h a low, mid or high tone, Up/Down
+    slides the tone, +/- changes the volume, Space pauses, q stops. It
+    starts at -24 dB, never gets louder than -6 dB, and goes silent 60
+    seconds after the last key. It replaces the test that said each
+    channel's name.
+  * The volume keys show the new level for 2 seconds in the top right
+    corner of the focused screen (the table, while playing). Update
+    VPinOS adds it to existing cabinets; volume keys that were edited
+    or removed are left alone.
+  * Tools > Volume opens alsamixer on the current sound output, to set
+    the volume without a keyboard's volume keys. The volume keys set
+    every channel to one level, so a balance set per channel there is
+    lost at the next key press: use the amplifiers' knobs for that.
+    Custom entries on Tools are now numbered from 5.
+  * Thanks to Francis De Brabandere for all four.
+
+ -- Superhac <superhac007@gmail.com>  Wed, 23 Dec 2026 13:28:44 -0600
+
 vpinos-core (1.1.70) trixie; urgency=medium
 
   * Two-screen cabinets (Table + Backglass roles): Visual Pinball's
