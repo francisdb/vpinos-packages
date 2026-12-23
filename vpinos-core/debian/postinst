@@ -110,13 +110,35 @@ case "$1" in
 # that VPinOS Configuration picks; WirePlumber keeps the level across
 # reboots. `e` repeats while held, `l` works while the screen is locked
 # or inhibited. -l 1.0 stops at 100%.
-bindel = , XF86AudioRaiseVolume, exec, wpctl set-volume -l 1.0 @DEFAULT_AUDIO_SINK@ 5%+
-bindel = , XF86AudioLowerVolume, exec, wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-
-bindl = , XF86AudioMute, exec, wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle
+# The new level shows as a Hyprland notification on the focused screen.
+bindel = , XF86AudioRaiseVolume, exec, wpctl set-volume -l 1.0 @DEFAULT_AUDIO_SINK@ 5%+; hyprctl dismissnotify; hyprctl notify -1 2000 0 "fontsize:35 $(wpctl get-volume @DEFAULT_AUDIO_SINK@ | awk '{print "Volume " $2*100 "%", $3}')"
+bindel = , XF86AudioLowerVolume, exec, wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-; hyprctl dismissnotify; hyprctl notify -1 2000 0 "fontsize:35 $(wpctl get-volume @DEFAULT_AUDIO_SINK@ | awk '{print "Volume " $2*100 "%", $3}')"
+bindl = , XF86AudioMute, exec, wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle; hyprctl dismissnotify; hyprctl notify -1 2000 0 "fontsize:35 $(wpctl get-volume @DEFAULT_AUDIO_SINK@ | awk '{print "Volume " $2*100 "%", $3}')"
 EOF
                 fi
                 mkdir -p "$STAMPS"
                 touch "$STAMPS/volume-keys"
+            fi
+
+            # Volume level on screen: replaces the binds that are still
+            # exactly as shipped before with the current default's. Once,
+            # ever; edited or deleted binds are left alone.
+            if [ ! -e "$STAMPS/volume-notify" ]; then
+                conf=/etc/vpinos/hyprland.conf
+                if [ -f "$conf" ]; then
+                    new=$(mktemp)
+                    awk 'NR == FNR { if (/^binde?l = , XF86Audio/) now[$3 $4] = $0; next }
+                         /^bindel = , XF86AudioRaiseVolume, exec, wpctl set-volume -l 1\.0 @DEFAULT_AUDIO_SINK@ 5%\+$/ ||
+                         /^bindel = , XF86AudioLowerVolume, exec, wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-$/ ||
+                         /^bindl = , XF86AudioMute, exec, wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle$/ {
+                             if (($3 $4) in now) $0 = now[$3 $4] }
+                         { print }' "$DEFAULTS$conf" "$conf" > "$new"
+                    # cat, not mv: keeps the file's owner and mode.
+                    cat "$new" > "$conf"
+                    rm -f "$new"
+                fi
+                mkdir -p "$STAMPS"
+                touch "$STAMPS/volume-notify"
             fi
 
             # Commit-timing off (core 1.1.44): same scheme as the volume
