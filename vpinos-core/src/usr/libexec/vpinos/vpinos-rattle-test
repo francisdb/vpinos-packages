@@ -10,43 +10,17 @@ them, sweeps it from 20 to 200 Hz, and asks again until Enter.
 Long low tones work a sub, shaker or exciter much harder than a table
 does. So every sweep starts quiet and fades in, only a key press makes
 it louder, and a held tone goes silent HOLD_SECONDS after the last key.
-
-The samples go to pw-cat. Not to aplay: PipeWire's ALSA device ignores
-its channel map, so on an output whose channels aren't in ALSA's own
-order they come out of the wrong speakers.
 """
-import array
-import fcntl
 import math
-import os
-import select
-import signal
-import subprocess
 import sys
-import tempfile
-import termios
-import time
-import tty
 
-RATE = 48000
-BLOCK = RATE // 100
-BLOCK_SECONDS = BLOCK / RATE
+from vpinos_tones import BLOCK_SECONDS, MAX_DB, MIN_DB, START_DB, STEP_DB, Wave, parse_output, play
 
 LOW_HZ, HIGH_HZ = 20.0, 200.0
 SWEEP_SECONDS = 30
 HOLD_SECONDS = 60
 # By the time Space is pressed the sweep is past the tone that buzzed.
 REACTION_SECONDS = 0.5
-
-START_DB, MIN_DB, MAX_DB, STEP_DB = -24, -48, -6, 3
-FADE_IN_SECONDS, FADE_OUT_SECONDS = 1.0, 0.2
-
-NAMES = {
-    "MONO": "Mono", "FL": "Front Left", "FR": "Front Right",
-    "FC": "Front Center", "LFE": "LFE (subwoofer)",
-    "RL": "Rear Left", "RR": "Rear Right", "RC": "Rear Center",
-    "SL": "Side Left", "SR": "Side Right",
-}
 
 KEYS = {
     b" ": "hold", b"\r": "continue", b"\n": "continue",
@@ -61,29 +35,16 @@ def sweep_step(hz, seconds):
     return hz * (HIGH_HZ / LOW_HZ) ** (seconds / SWEEP_SECONDS)
 
 
-def parse_keys(data):
-    """The actions in what the terminal sent; unknown keys are skipped."""
-    actions = []
-    while data:
-        key = next((k for k in KEYS if data.startswith(k)), None)
-        if key:
-            actions.append(KEYS[key])
-        data = data[len(key) if key else 1:]
-    return actions
-
-
 class Sweep:
     """What to play next: sweeping, holding a tone, or done."""
 
-    def __init__(self):
+    def __init__(self, only=None):
+        self.only = only
         self.hz = LOW_HZ
         self.db = START_DB
         self.state = "sweep"
         self.held = 0.0
-        self.phase = 0.0
-        self.fade = 0.0
-        self.gain = 10 ** (START_DB / 20)
-        self.level = 0.0
+        self.wave = Wave(START_DB)
 
     def key(self, action):
         if self.state == "done":
@@ -111,8 +72,6 @@ class Sweep:
             self.hz = max(LOW_HZ, sweep_step(self.hz, -REACTION_SECONDS))
 
     def block(self):
-        """The next BLOCK samples of one channel. The phase carries on and
-        the level ramps, so no key press makes a click."""
         if self.state == "sweep":
             self.hz = sweep_step(self.hz, BLOCK_SECONDS)
             if self.hz >= HIGH_HZ:
@@ -123,24 +82,10 @@ class Sweep:
             if self.held >= HOLD_SECONDS:
                 self.state = "silent"
 
-        if self.state in ("sweep", "hold"):
-            self.fade = min(1.0, self.fade + BLOCK_SECONDS / FADE_IN_SECONDS)
-        else:
-            self.fade = max(0.0, self.fade - BLOCK_SECONDS / FADE_OUT_SECONDS)
-        self.gain += (10 ** (self.db / 20) - self.gain) * 0.1
-        start, self.level = self.level, self.gain * self.fade
-
-        samples = array.array("h")
-        turn = 2 * math.pi * self.hz / RATE
-        ramp = (self.level - start) / BLOCK
-        for i in range(BLOCK):
-            self.phase += turn
-            samples.append(round(32767 * (start + ramp * (i + 1)) * math.sin(self.phase)))
-        self.phase %= 2 * math.pi
-        return samples
+        return self.wave.block(self.hz, self.db, self.state in ("sweep", "hold"))
 
     def finished(self):
-        return self.state == "done" and self.fade == 0.0
+        return self.state == "done" and self.wave.fade == 0.0
 
     def status(self):
         what = {
@@ -152,78 +97,8 @@ class Sweep:
         return f"{self.hz:4.0f} Hz  {self.db:3d} dB  {what}"
 
 
-def interleave(samples, channels, only):
-    """One channel's samples as frames; only=None puts them on all."""
-    frames = array.array("h", bytes(2 * len(samples) * channels))
-    for ch in range(channels) if only is None else (only,):
-        frames[ch::channels] = samples
-    return frames
-
-
-def play(node, channels, positions, only):
-    """One sweep. Returns an error message, or "" when it went well."""
-    cmd = ["pw-cat", "--playback", "--raw", "--target", node, "--format", "s16",
-           "--rate", str(RATE), "--channels", str(channels), "--latency", "20ms"]
-    if positions:
-        cmd += ["--channel-map", ",".join(positions)]
-    cmd.append("-")
-    sweep = Sweep()
-    fd = sys.stdin.fileno()
-    saved = termios.tcgetattr(fd)
-    with tempfile.TemporaryFile() as errors:
-        # Its own session: Ctrl+C is for the fade-out here, not for pw-cat.
-        player = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=errors,
-                                  bufsize=0, start_new_session=True)
-        # A small pipe, or keys are heard late.
-        fcntl.fcntl(player.stdin, fcntl.F_SETPIPE_SZ, 4096)
-        shown = None
-        # A handler, not KeyboardInterrupt: that could cut a write short in
-        # the middle of a frame, and move the rest to the wrong channels.
-        interrupt = signal.signal(signal.SIGINT, lambda *_: sweep.key("quit"))
-        broken = False
-        try:
-            tty.setcbreak(fd, termios.TCSAFLUSH)
-            while not sweep.finished():
-                if select.select([fd], [], [], 0)[0]:
-                    data = os.read(fd, 64)
-                    # Nothing at all: the terminal is gone.
-                    for action in parse_keys(data) if data else ["quit"]:
-                        sweep.key(action)
-                frames = memoryview(interleave(sweep.block(), channels, only)).cast("B")
-                while frames:
-                    frames = frames[player.stdin.write(frames):]
-                if sweep.status() != shown:
-                    shown = sweep.status()
-                    print(f"\r  {shown}\x1b[K", end="", flush=True)
-        except BrokenPipeError:
-            broken = True
-        finally:
-            signal.signal(signal.SIGINT, interrupt)
-            termios.tcsetattr(fd, termios.TCSAFLUSH, saved)
-            print()
-            player.stdin.close()
-            try:
-                rc = player.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                player.kill()
-                rc = player.wait()
-        errors.seek(0)
-        said = errors.read().decode(errors="replace").strip()
-    if rc != 0 or broken:
-        return said or f"pw-cat exited {rc}"
-    return ""
-
-
 def main():
-    if len(sys.argv) != 5 or not sys.argv[2].isdigit() or int(sys.argv[2]) < 1:
-        sys.exit("usage: vpinos-rattle-test <node.name> <channels> <positions> <description>")
-    if not sys.stdin.isatty():
-        sys.exit("vpinos-rattle-test: needs a terminal, for its keys")
-    node, channels, desc = sys.argv[1], int(sys.argv[2]), sys.argv[4]
-    positions = [p for p in sys.argv[3].split(",") if p]
-    if len(positions) != channels or "UNK" in positions:
-        positions = []
-    names = [NAMES.get(p, p) for p in positions] or [f"Channel {n + 1}" for n in range(channels)]
+    node, channels, positions, names, desc = parse_output(sys.argv)
 
     while True:
         print(f"\nRattle test on {desc}:")
@@ -249,7 +124,7 @@ def main():
         print("  Enter       go on with the sweep")
         print("  + / -       louder/quieter")
         print("  q           stop\n")
-        error = play(node, channels, positions, only)
+        error = play(node, channels, positions, Sweep(only), KEYS)
         if error:
             sys.exit(f"Couldn't play to {desc}: {error}")
 

@@ -1,0 +1,338 @@
+#!/usr/bin/python3
+"""Plays noise bursts or a tone on one speaker, with the speaker, the pitch
+and the volume changed while it plays. The bursts are for hearing which
+speaker it is: a steady tone is hard to place.
+
+  vpinos-speaker-test <node.name> <channels> <positions> <description>
+
+vpinos-menu's Testing > Sound > Speaker Test, which picks the sound output
+(see sound_outputs in vpinos-menu-actions).
+
+It starts quiet, and goes silent HOLD_SECONDS after the last key. The
+volume stays as set, except that "high" goes back to the starting level
+when it is above it: a level that is right for bass is loud for a high
+tone.
+"""
+import curses
+import math
+import os
+import random
+import sys
+
+from vpinos_tones import (BLOCK, BLOCK_SECONDS, FADE_OUT_SECONDS, MAX_DB, MIN_DB, RATE, START_DB,
+                          STEP_DB, Wave, parse_output, play, show_line)
+
+TONES = {"bass": 60, "mid": 500, "high": 4000}
+LOW_HZ, HIGH_HZ = 20, 16000
+# What a kind of speaker is typically good for.
+RANGES = (
+    ("Shaker", 10, 100, "10 - 100 Hz"),
+    ("Sub", 30, 120, "30 - 120 Hz"),
+    ("Exciter", 80, HIGH_HZ, "80 Hz up, best 200"),
+    ("Speaker", 80, HIGH_HZ, "80 Hz up"),
+)
+TICKS = ((20, "20"), (50, "50"), (100, "100"), (200, "200"), (500, "500"),
+         (1000, "1k"), (2000, "2k"), (5000, "5k"), (HIGH_HZ, "16k"))
+
+# Where the speakers are, seen from above with the front on top.
+MAP = (("FL", "FC", "FR"), ("SL", "LFE", "SR"), ("RL", "RC", "RR"))
+LABELS = {"FL": "Front L", "FC": "Center", "FR": "Front R", "SL": "Side L", "LFE": "LFE",
+          "SR": "Side R", "RL": "Rear L", "RC": "Rear C", "RR": "Rear R"}
+SCREEN_WIDTH, BAR_AT, BAR_WIDTH = 79, 10, 49
+
+HOLD_SECONDS = 60
+BURST_SECONDS, GAP_SECONDS = 0.2, 0.3
+
+KEYS = {
+    b"n": "noise", b"N": "noise",
+    b"b": "bass", b"m": "mid", b"h": "high",
+    b"B": "bass", b"M": "mid", b"H": "high",
+    b"\x1b[C": "next", b"\x1bOC": "next", b"\x1b[D": "previous", b"\x1bOD": "previous",
+    b"\x1b[A": "up", b"\x1bOA": "up", b"\x1b[B": "down", b"\x1bOB": "down",
+    b" ": "pause",
+    b"+": "louder", b"=": "louder", b"-": "quieter",
+    b"q": "quit", b"Q": "quit",
+}
+
+
+def slider(value, low, high, width):
+    """[####----], filled up to where value is between low and high."""
+    filled = round((value - low) / (high - low) * width)
+    return f"[{'#' * filled}{'-' * (width - filled)}]"
+
+
+def pitch_step(hz, steps):
+    """hz moved by thirds of an octave, counted from LOW_HZ."""
+    step = round(3 * math.log2(hz / LOW_HZ)) + steps
+    return min(HIGH_HZ, max(LOW_HZ, LOW_HZ * 2 ** (step / 3)))
+
+
+def noise_burst():
+    """A gap and then a burst of pink noise, which peaks at 1."""
+    values = []
+    low = mid = high = 0.0
+    count = round(BURST_SECONDS * RATE)
+    for i in range(count):
+        # Paul Kellet's economy filter: white noise to pink.
+        white = random.uniform(-1, 1)
+        low = 0.99765 * low + white * 0.0990460
+        mid = 0.96300 * mid + white * 0.2965164
+        high = 0.57000 * high + white * 1.0526913
+        # In at once, that is what places it; out over the last half.
+        edge = min(1.0, i / (0.002 * RATE), (count - i) / (count / 2))
+        values.append((low + mid + high + white * 0.1848) * edge)
+    peak = max(map(abs, values))
+    return [0.0] * round(GAP_SECONDS * RATE) + [value / peak for value in values]
+
+
+class Bursts(Wave):
+    """The noise burst over and over; it has no pitch."""
+
+    BURST = noise_burst()
+
+    def __init__(self, *args):
+        super().__init__(*args)
+        self.at = 0
+
+    def shape(self, hz):
+        values = self.BURST[self.at:self.at + BLOCK]
+        self.at = (self.at + BLOCK) % len(self.BURST)
+        return values
+
+
+class Tone:
+    """What plays, and the speaker it plays on."""
+
+    def __init__(self, names):
+        self.names = names
+        self.only = 0
+        self.noise = True
+        self.hz = LOW_HZ
+        self.db = START_DB
+        self.state = "play"
+        self.held = 0.0
+        # The pitch that plays: it glides to hz.
+        self.playing_hz = self.hz
+        # The speaker, and noise or not, to change to once the sound has
+        # faded out: switching at full level clicks.
+        self.pending = None
+        self.wave = Bursts(START_DB)
+
+    def chosen(self):
+        return self.pending or (self.only, self.noise)
+
+    def key(self, action):
+        if self.state == "done":
+            return
+        self.held = 0.0
+        if action == "quit":
+            self.state = "done"
+            return
+        if action == "pause":
+            self.state = "silent" if self.state == "play" else "play"
+            return
+        if action == "louder":
+            self.db = min(MAX_DB, self.db + STEP_DB)
+            return
+        if action == "quieter":
+            self.db = max(MIN_DB, self.db - STEP_DB)
+            return
+        self.state = "play"
+        only, noise = self.chosen()
+        if action in ("next", "previous"):
+            only = (only + (1 if action == "next" else -1)) % len(self.names)
+        elif action == "noise":
+            noise = True
+        elif action in ("up", "down"):
+            # From noise, the first press only brings back the tone.
+            if not noise:
+                self.hz = pitch_step(self.hz, 1 if action == "up" else -1)
+            noise = False
+        else:
+            noise = False
+            self.hz = TONES[action]
+            if action == "high":
+                self.db = min(self.db, START_DB)
+        self.pending = None if (only, noise) == (self.only, self.noise) else (only, noise)
+
+    def block(self):
+        if self.state == "play":
+            self.held += BLOCK_SECONDS
+            if self.held >= HOLD_SECONDS:
+                self.state = "silent"
+        if self.pending and self.wave.level == 0.0:
+            self.only, self.noise = self.pending
+            self.pending = None
+            self.playing_hz = self.hz
+            # Back quickly: a slow fade-in sounds like the volume was reset.
+            self.wave = (Bursts if self.noise else Wave)(self.db, FADE_OUT_SECONDS)
+        self.playing_hz *= (self.hz / self.playing_hz) ** 0.1
+        return self.wave.block(self.playing_hz, self.db,
+                               self.state == "play" and not self.pending)
+
+    def finished(self):
+        return self.state == "done" and self.wave.fade == 0.0
+
+    def status(self):
+        what = {
+            "play": f"{math.ceil(HOLD_SECONDS - self.held)} s left",
+            "silent": "silent",
+            "done": "stopping",
+        }[self.state]
+        only, noise = self.chosen()
+        # At most 79 columns with play's indent: a wrapped line piles up.
+        pitch = slider(math.log(self.hz), math.log(LOW_HZ), math.log(HIGH_HZ), 16)
+        sound = "noise bursts" if noise else f"{self.hz:5.0f} Hz {pitch}"
+        volume = slider(self.db, MIN_DB, MAX_DB, 8)
+        return f"{self.names[only]:<15}  {sound:<27}  {self.db:3d} dB {volume}  {what}"
+
+
+def bar_x(hz):
+    """Where hz is on the pitch bar, which starts at LOW_HZ."""
+    return round(math.log(max(hz, LOW_HZ) / LOW_HZ) / math.log(HIGH_HZ / LOW_HZ) * (BAR_WIDTH - 1))
+
+
+def speaker_rows(positions, names):
+    """Rows of (channel, label), None for an empty place: the map, or just
+    in order when a channel has no place on it."""
+    if positions and all(p in LABELS for p in positions) and len(set(positions)) == len(positions):
+        rows = [[(positions.index(p), LABELS[p]) if p in positions else None for p in row]
+                for row in MAP]
+        return [row for row in rows if any(row)]
+    return [[(n, names[n]) for n in range(at, min(at + 4, len(names)))]
+            for at in range(0, len(names), 4)]
+
+
+def picture(tone, positions, desc):
+    """The screen, as (row, column, text, style)."""
+    only, noise = tone.chosen()
+    playing = tone.state == "play"
+    parts = [(0, 2, "SPEAKER TEST", "title"), (0, 17, desc[:SCREEN_WIDTH - 17], "")]
+
+    row = 2
+    for places in speaker_rows(positions, tone.names):
+        for n, place in enumerate(places):
+            if place is None:
+                continue
+            channel, label = place
+            if channel == only:
+                text, style = f"[>{label.upper()[:12]:^12}<]", "playing" if playing else "picked"
+            else:
+                text, style = f"[ {label[:12]:^12} ]", ""
+            parts.append((row, 2 + n * 18, text, style))
+        row += 1
+
+    row += 1
+    now = "noise" if noise else next((name for name, hz in TONES.items() if hz == tone.hz), "tone")
+    parts.append((row, 2, "Sound", "dim"))
+    for n, name in enumerate(("noise", *TONES, "tone")):
+        text = f"[{name.upper()}]" if name == now else f" {name} "
+        parts.append((row, BAR_AT + n * 9, text, "picked" if name == now else ""))
+
+    row += 2
+    for hz, text in TICKS:
+        parts.append((row, BAR_AT + min(bar_x(hz), BAR_WIDTH - len(text)), text, "dim"))
+    row += 1
+    parts.append((row, 2, "Pitch", "dim"))
+    if noise:
+        parts.append((row, BAR_AT, "-" * BAR_WIDTH, "dim"))
+        parts.append((row, BAR_AT + BAR_WIDTH + 1, "all at once", ""))
+    else:
+        x = bar_x(tone.hz)
+        parts.append((row, BAR_AT, "=" * x, "good"))
+        parts.append((row, BAR_AT + x, "O", "title"))
+        parts.append((row, BAR_AT + x + 1, "-" * (BAR_WIDTH - 1 - x), "dim"))
+        parts.append((row, BAR_AT + BAR_WIDTH + 1, f"{tone.hz:.0f} Hz", "title"))
+    for kind, low, high, text in RANGES:
+        row += 1
+        # A bit of margin: the step at 100 Hz is really 100.8.
+        style = "good" if not noise and low * 0.98 <= tone.hz <= high * 1.02 else "dim"
+        parts.append((row, 2, kind, style))
+        parts.append((row, BAR_AT + bar_x(low), "#" * (bar_x(high) - bar_x(low) + 1), style))
+        parts.append((row, BAR_AT + BAR_WIDTH + 1, text, style))
+
+    row += 2
+    steps = (MAX_DB - MIN_DB) // STEP_DB
+    x = (tone.db - MIN_DB) // STEP_DB
+    style = "loud" if tone.db >= -9 else "raised" if tone.db >= -15 else "good"
+    parts.append((row, 2, "Volume", "dim"))
+    parts.append((row, BAR_AT, "==" * x, style))
+    parts.append((row, BAR_AT + 2 * x, "O", "title"))
+    parts.append((row, BAR_AT + 2 * x + 1, "--" * (steps - x), "dim"))
+    parts.append((row, BAR_AT + 2 * steps + 3, f"{tone.db} dB", style))
+    parts.append((row, BAR_AT + BAR_WIDTH + 1, {
+        "play": f"silent in {math.ceil(HOLD_SECONDS - tone.held)} s",
+        "silent": "SILENT",
+        "done": "stopping",
+    }[tone.state], "" if playing else "raised"))
+
+    parts.append((row + 2, 2, HELP[0], ""))
+    parts.append((row + 3, 2, HELP[1], ""))
+    return parts
+
+
+HELP = ("Left/Right speaker   Up/Down pitch   +/- volume   Space pause   q stop",
+        "n noise bursts   b bass   m mid   h high")
+
+
+class Screen:
+    """The picture in the terminal. Only for drawing: play reads the keys."""
+
+    def __init__(self, tone, positions, desc):
+        self.tone, self.positions, self.desc = tone, positions, desc
+        self.window = curses.initscr()
+        self.styles = {"": 0, "dim": curses.A_DIM, "title": curses.A_BOLD,
+                       "picked": curses.A_BOLD | curses.A_REVERSE,
+                       "playing": curses.A_BOLD | curses.A_REVERSE,
+                       "good": curses.A_BOLD, "raised": curses.A_BOLD, "loud": curses.A_BOLD}
+        try:
+            curses.curs_set(0)
+        except curses.error:
+            pass
+        try:
+            curses.start_color()
+            curses.use_default_colors()
+            for n, (style, colour) in enumerate((
+                    ("playing", curses.COLOR_GREEN), ("good", curses.COLOR_GREEN),
+                    ("raised", curses.COLOR_YELLOW), ("loud", curses.COLOR_RED)), 1):
+                curses.init_pair(n, colour, -1)
+                self.styles[style] |= curses.color_pair(n)
+        except curses.error:
+            pass
+
+    def show(self, status):
+        width, height = os.get_terminal_size()
+        # 0 x 0 is a terminal that doesn't tell: curses then has its own idea.
+        if width and height and (height, width) != self.window.getmaxyx():
+            curses.resizeterm(height, width)
+        height, width = self.window.getmaxyx()
+        parts = picture(self.tone, self.positions, self.desc)
+        if height <= parts[-1][0] or width <= SCREEN_WIDTH:
+            parts = [(0, 0, status, ""), (2, 0, HELP[0], ""), (3, 0, HELP[1], "")]
+        self.window.erase()
+        for row, column, text, style in parts:
+            if row < height and column < width - 1:
+                self.window.addstr(row, column, text[:width - 1 - column], self.styles[style])
+        self.window.refresh()
+
+
+def main():
+    node, channels, positions, names, desc = parse_output(sys.argv)
+    tone = Tone(names)
+    try:
+        show = Screen(tone, positions, desc).show
+    except curses.error:
+        # A terminal curses doesn't know.
+        show = show_line
+        print(f"\nSpeaker test on {desc}\n  {HELP[0]}\n  {HELP[1]}\n")
+    try:
+        error = play(node, channels, positions, tone, KEYS, show)
+    finally:
+        if show is not show_line:
+            curses.endwin()
+    if error:
+        sys.exit(f"Couldn't play to {desc}: {error}")
+
+
+if __name__ == "__main__":
+    main()

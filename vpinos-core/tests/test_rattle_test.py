@@ -6,9 +6,13 @@
 import importlib.machinery
 import importlib.util
 import os
+import sys
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "../src/usr/libexec/vpinos"))
+import vpinos_tones as tones  # noqa: E402
+
 SCRIPT = os.path.join(HERE, "../src/usr/libexec/vpinos/vpinos-rattle-test")
 loader = importlib.machinery.SourceFileLoader("rattle_test", SCRIPT)
 rt = importlib.util.module_from_spec(importlib.util.spec_from_loader("rattle_test", loader))
@@ -78,16 +82,16 @@ class SweepTest(unittest.TestCase):
             samples += run(sweep, 0.5)
         steps = max(abs(b - a) for a, b in zip(samples, samples[1:]))
         # The steepest a sine at the top of the range gets, at this level.
-        self.assertLess(steps, max(map(abs, samples)) * 2 * 3.1416 * rt.HIGH_HZ / rt.RATE)
+        self.assertLess(steps, max(map(abs, samples)) * 2 * 3.1416 * rt.HIGH_HZ / tones.RATE)
 
 
 class HelpersTest(unittest.TestCase):
     def test_one_channel_or_all(self):
-        self.assertEqual(list(rt.interleave(rt.array.array("h", [5, 6]), 3, 1)), [0, 5, 0, 0, 6, 0])
-        self.assertEqual(list(rt.interleave(rt.array.array("h", [5, 6]), 2, None)), [5, 5, 6, 6])
+        self.assertEqual(list(tones.interleave(tones.array.array("h", [5, 6]), 3, 1)), [0, 5, 0, 0, 6, 0])
+        self.assertEqual(list(tones.interleave(tones.array.array("h", [5, 6]), 2, None)), [5, 5, 6, 6])
 
     def test_unknown_keys_are_skipped(self):
-        self.assertEqual(rt.parse_keys(b"x\x1b[C\x1b[A +q"), ["up", "hold", "louder", "quit"])
+        self.assertEqual(tones.parse_keys(b"x\x1b[C\x1b[A +q", rt.KEYS), ["up", "hold", "louder", "quit"])
 
 
 if __name__ == "__main__":
