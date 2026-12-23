@@ -901,7 +901,7 @@ class MainScreen(MenuScreen):
             Item("1", "Setup/Configuration", self.open(SetupScreen),
                  help="VPinOS, VPX (VR included) and VPinFE settings."),
             Item("2", "Frontends", self.open(FrontendsScreen), help="VPinFE, or Visual Pinball's own mini-frontend."),
-            Item("3", "Tools", self.open(ToolsScreen), help="System info, VPX Editor, vpxtool, PuP Layer Editor, Pinscape-Cross and the PinOne Config Tool."),
+            Item("3", "Tools", self.open(ToolsScreen), help="System info, VPX Editor, vpxtool, PuP Layer Editor, Pinscape-Cross, the PinOne Config Tool and the volume."),
             Item("4", "Testing", self.open(TestingScreen), help="Try the cabinet out."),
             last,
         ]
@@ -1484,7 +1484,9 @@ class ToolsScreen(MenuScreen):
                  help="System info, and resetting a live USB's saved settings."),
             Item("2", "VPX", self.open(ToolsVpxScreen), help="VPX Editor, vpxtool and the PuP Layer Editor."),
             Item("3", "DOF", self.open(ToolsDofScreen), help="Pinscape-Cross and the PinOne Config Tool, for cabinet boards."),
-            *self.custom_items("tools", 4),
+            Item("4", "Volume", self.terminal("volume"),
+                 help="Volume of the current sound output, per channel, in alsamixer: Up/Down changes it, m mutes, Esc leaves."),
+            *self.custom_items("tools", 5),
             SEPARATOR,
             self.back_item(),
         ]

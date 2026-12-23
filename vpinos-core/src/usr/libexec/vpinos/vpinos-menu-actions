@@ -932,6 +932,31 @@ action_set_ssh_password_auth() {
 
 # --- Tools -------------------------------------------------------------
 
+# The volume of the current sound output, for when no Hyprland is running
+# to take the volume keys. ALSA's default device is PipeWire, so this is
+# the same volume the keys change, not another one next to it.
+action_volume() {
+    log "selected tools/volume"
+    trace=$(tr -d - </proc/sys/kernel/random/uuid)
+    started=$(date +%s)
+    log "volume $trace: alsamixer started, $(wpctl get-volume @DEFAULT_AUDIO_SINK@ 2>&1)"
+    # Ctrl+C is alsamixer's, not the menu's: see action_speaker_test.
+    trap 'true' INT
+    alsamixer
+    rc=$?
+    trap - INT
+    if [ "$rc" = 0 ] || [ "$rc" = 130 ]; then
+        outcome=completed
+    else
+        outcome="failed (exit $rc)"
+    fi
+    log "volume $trace: alsamixer $outcome after $(($(date +%s) - started)) s, $(wpctl get-volume @DEFAULT_AUDIO_SINK@ 2>&1)"
+    if [ "$outcome" != completed ]; then
+        echo "alsamixer couldn't show the volume (exit $rc)."
+        pause
+    fi
+}
+
 # Plain "sysinfo" client_name, not in vpinos-launch's windowed-config
 # case arm: a Tk GUI that manages its own fullscreen presentation.
 action_sysinfo() {
