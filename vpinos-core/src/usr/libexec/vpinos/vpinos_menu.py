@@ -1453,7 +1453,7 @@ class TestingSoundScreen(MenuScreen):
     def items(self) -> list[Optional[Item]]:
         return [
             Item("1", "Speaker Test", self.terminal("speaker-test"),
-                 help="Name each channel of a sound card out loud, one at a time, to check the wiring."),
+                 help="Play noise or a tone on one speaker at a time, to check the wiring and the sound."),
             Item("2", "Rattle Test", self.terminal("rattle-test"),
                  help="Sweep a low tone, and hold it where something in the cabinet buzzes."),
             SEPARATOR,

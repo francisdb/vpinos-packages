@@ -781,8 +781,8 @@ action_dof_test_table() {
 
 # The sound outputs (PipeWire sinks), one per line: node.name, channel
 # count, channel positions (FL,FR,...) and description, tab-separated.
-# The ids wpctl status lists only find the rest; speaker-test is given
-# the node.name, as pipewire-alsa's NODE= doesn't take wpctl's ids.
+# The ids wpctl status lists only find the rest; the tests are given
+# the node.name, as pw-cat's --target doesn't take wpctl's ids.
 sound_outputs() {
     wpctl status | awk '
         /^Audio/ { audio=1; next }
@@ -838,69 +838,32 @@ pick_sound_output() {
     desc=$(printf '%s' "$line" | cut -f4)
 }
 
-# Plays each channel of one sound output in turn, with speaker-test's
-# spoken names ("Front Left", ...; noise on LFE), to check the wiring
-# outside of VPX. With more than one output it asks which first. It
-# plays to the output as it is set up now: a card switched off, or
-# left on a stereo profile, is set in VPinOS Configuration's Sound
-# Output.
+# Noise bursts or a tone on one speaker, picked while it plays, to check
+# the wiring outside of VPX. It plays to the output as it is set up now:
+# a card switched off, or left on a stereo profile, is set in VPinOS
+# Configuration's Sound Output.
 action_speaker_test() {
-    log "selected testing/speaker-test"
-    pick_sound_output speaker-test || return
-    # speaker-test names the channels from the map it is given; without
-    # one, anything but its own 8-channel order comes out wrong or
-    # "Unknown". Pro Audio's AUX0... have no ALSA names, so those go
-    # without.
-    chmap=""
-    case "$positions" in
-        ''|*AUX*|*UNK*) ;;
-        *) chmap="-m $positions" ;;
-    esac
-    passes=0
-    while true; do
-        echo
-        echo "Playing each of the $channels channels of $desc once."
-        echo "Ctrl+C stops it early."
-        echo
-        log "speaker-test: $name, $channels channels ($positions)"
-        # Ctrl+C has to stop speaker-test, not the menu: a handler (not an
-        # ignore, which speaker-test would inherit) keeps the shell alive
-        # while speaker-test still gets the default SIGINT, same as
-        # action_vr_log. Its 130 is a normal stop, not a failure.
-        trap 'true' INT
-        # shellcheck disable=SC2086 # chmap is "" or "-m LIST"
-        speaker-test -D "pipewire:NODE=$name" -c "$channels" $chmap -t wav -l 1
-        rc=$?
-        trap - INT
-        passes=$((passes + 1))
-        log "speaker-test: $name exited $rc after pass $passes"
-        echo
-        if [ "$rc" = 130 ]; then
-            echo "Stopped."
-        elif [ "$rc" != 0 ]; then
-            pause
-            return
-        fi
-        printf "Play again? [y/N]: "
-        read -r again
-        case "$again" in
-            y|Y) ;;
-            *) return ;;
-        esac
-    done
+    run_sound_test speaker-test
 }
 
 # A slow, low sweep on one sound output, to find what buzzes in the
 # cabinet; vpinos-rattle-test asks which channel and has the keys.
 action_rattle_test() {
-    log "selected testing/rattle-test"
-    pick_sound_output rattle-test || return
+    run_sound_test rattle-test
+}
+
+# Runs vpinos-$1 on the sound output that is picked.
+run_sound_test() {
+    log "selected testing/$1"
+    pick_sound_output "$1" || return
     trace=$(tr -d - </proc/sys/kernel/random/uuid)
     started=$(date +%s)
-    log "rattle-test $trace: started on $name, $channels channels ($positions)"
-    # Ctrl+C is vpinos-rattle-test's, not the menu's: see action_speaker_test.
+    log "$1 $trace: started on $name, $channels channels ($positions)"
+    # Ctrl+C has to stop the test, not the menu: a handler (not an ignore,
+    # which the test would inherit) keeps the shell alive, same as
+    # action_vr_log.
     trap 'true' INT
-    /usr/libexec/vpinos/vpinos-rattle-test "$name" "$channels" "$positions" "$desc"
+    "/usr/libexec/vpinos/vpinos-$1" "$name" "$channels" "$positions" "$desc"
     rc=$?
     trap - INT
     if [ "$rc" = 0 ]; then
@@ -908,7 +871,7 @@ action_rattle_test() {
     else
         outcome="failed (exit $rc)"
     fi
-    log "rattle-test $trace: $outcome on $name after $(($(date +%s) - started)) s"
+    log "$1 $trace: $outcome on $name after $(($(date +%s) - started)) s"
     if [ "$rc" != 0 ]; then
         pause
     fi
