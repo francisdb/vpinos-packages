@@ -1128,7 +1128,7 @@ action_pinone_config_tool() {
         return
     fi
     if ! pinone_config_tool_installed; then
-        echo "The PinOne Config Tool isn't installed (~135 MB download, needs internet)."
+        echo "The PinOne Config Tool isn't installed (~200 MB download, needs internet)."
         if ! is_installed; then
             echo "Live USB: it will be lost on reboot."
         fi

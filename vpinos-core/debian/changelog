@@ -1,3 +1,16 @@
+vpinos-core (1.1.75) trixie; urgency=medium
+
+  * Setup/Configuration > VPX > VPX Addon Plugins offers Kiki (amd64),
+    which runs the real Stern SPIKE 2 game firmware for tables made for
+    Kiki. Install also puts kikicontroller.vbs in your VPX scripts
+    folder. No game files are included: the game's images go in a
+    kiki/images folder beside the table.
+  * Tools > DOF > PinOne Config Tool says the download is about 200 MB
+    (it was 135 MB). The tool is now version 3 from the PinOne project,
+    which also flashes the ESP32 boards.
+
+ -- Superhac <superhac007@gmail.com>  Thu, 24 Dec 2026 16:56:39 -0600
+
 vpinos-core (1.1.74) trixie; urgency=medium
 
   * Visual Pinball's playfield is fullscreen on the Table screen again.

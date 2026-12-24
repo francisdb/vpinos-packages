@@ -1652,7 +1652,7 @@ class ToolsDofScreen(MenuScreen):
             Item("1", "Pinscape-Cross", self.terminal("pinscape-cross"), value=pinscape_cross_state(),
                  help="Configure a Pinscape Pico board (installs on first use, up to ~180 MB)."),
             Item("2", "PinOne Config Tool", self.terminal("pinone-config-tool"), value=pinone_config_tool_state(),
-                 help="Configure a PinOne board (installs on first use, ~135 MB)."),
+                 help="Configure a PinOne board (installs on first use, ~200 MB)."),
             SEPARATOR,
             self.back_item(),
         ]
