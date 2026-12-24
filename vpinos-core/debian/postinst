@@ -209,6 +209,27 @@ EOF
                 touch "$STAMPS/scoreview-backglass-screen"
             fi
 
+            # VPX's playfield window title (core 1.1.74): since build
+            # 7545, VPX renames "Visual Pinball Player" to "<table>.vpx -
+            # Visual Pinball" before the window shows, so the
+            # table-vpinball-screen rule's match:initial_title never
+            # matched and the playfield stayed a bordered, tiled window.
+            # Replaces that line only where it's still exactly as
+            # shipped; an edited rule is left alone. Once, ever (stamped
+            # like seed). cat, not mv: keeps the file's owner and mode.
+            # Read when Hyprland starts, so the next table launch has it.
+            if [ ! -e "$STAMPS/vpx-playfield-title" ]; then
+                conf=/etc/vpinos/hyprland.conf
+                if [ -f "$conf" ] && grep -q '^[[:space:]]*match:initial_title = ^Visual Pinball Player\$$' "$conf"; then
+                    new=$(mktemp)
+                    sed 's/^\([[:space:]]*\)match:initial_title = ^Visual Pinball Player\$$/\1match:title = ^(Visual Pinball Player|.* - Visual Pinball)$/' "$conf" > "$new"
+                    cat "$new" > "$conf"
+                    rm -f "$new"
+                fi
+                mkdir -p "$STAMPS"
+                touch "$STAMPS/vpx-playfield-title"
+            fi
+
             # The menu, launcher and fetch service append to these as
             # `vpinos`; a non-root process can append to an existing
             # writable file in /var/log but can't create one there.

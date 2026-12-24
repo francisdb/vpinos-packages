@@ -1,3 +1,16 @@
+vpinos-core (1.1.74) trixie; urgency=medium
+
+  * Visual Pinball's playfield is fullscreen on the Table screen again.
+    Since Visual Pinball build 7545 the playfield window is named after
+    the table ("<table>.vpx - Visual Pinball"), so the window rule that
+    puts it on the Table screen fullscreen no longer matched: the
+    playfield opened as an ordinary window with a margin and a green
+    border. The rule now matches the new name and the old one. Cabinets
+    set up before this get the rule changed by this update, unless it
+    was edited by hand.
+
+ -- Superhac <superhac007@gmail.com>  Thu, 24 Dec 2026 14:46:39 -0600
+
 vpinos-core (1.1.73) trixie; urgency=medium
 
   * The VPinOS logs in /var/log can no longer fill the disk. A program's
