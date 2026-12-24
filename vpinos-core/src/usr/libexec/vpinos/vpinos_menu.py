@@ -180,16 +180,44 @@ def ssh_password_auth() -> str:
     return "on" if os.path.exists(SSH_TESTING_CONF) else "off"
 
 
-def sound_cards() -> list[tuple[str, str, str]]:
-    """(state, name, description) of each sound card, on or off, in
-    ALSA card order, PipeWire's own, so a card keeps its row when it's
-    switched (vpinos-sound-cards.sh list)."""
+@dataclass
+class SoundCard:
+    state: str  # default, fallback, on or off
+    name: str
+    desc: str
+    setup: str  # its speaker setup, empty when it has none
+    setups: str  # how many it has: "0" when it can't play, empty when not known (off)
+
+    @property
+    def can_play(self) -> bool:
+        return self.setups != "0"
+
+
+def sound_cards() -> list[SoundCard]:
+    """Each sound card, in ALSA card order, PipeWire's own, so a card
+    keeps its row when it's switched (vpinos-sound-cards.sh list)."""
     cards = []
-    for line in output("/usr/libexec/vpinos/vpinos-sound-cards.sh", "list").splitlines():
+    for line in output("/usr/libexec/vpinos/vpinos-sound-cards.sh", "list").split("\n"):
         fields = line.split("\t")
-        if len(fields) == 3:
-            cards.append((fields[0], fields[1], fields[2] or fields[1]))
+        if len(fields) >= 3:
+            state, name, desc, setup, setups = (fields + ["", ""])[:5]
+            cards.append(SoundCard(state, name, desc or name, setup, setups))
     return cards
+
+
+def speaker_setups(card: str) -> list[tuple[bool, bool, str, str]]:
+    """(current, connected, profile, description) of each speaker setup
+    of a sound card (vpinos-sound-cards.sh setups)."""
+    setups = []
+    # Not stripped as a whole: the first field is empty but for the
+    # current one.
+    for line in output("/usr/libexec/vpinos/vpinos-sound-cards.sh", "setups", card).split("\n"):
+        fields = line.split("\t")
+        if len(fields) < 4:
+            fields.insert(0, "")
+        if len(fields) == 4:
+            setups.append((fields[0] == "*", fields[1] == "yes", fields[2], fields[3]))
+    return setups
 
 
 def remote_control() -> str:
@@ -626,7 +654,8 @@ class MenuScreen(Screen):
         label = item.label
         if item.marked is not None:
             label = ("● " if item.marked else "○ ") + label
-        grid.add_row(item.key, label, item.value)
+        # Plain text, not markup: "[default]" would be read as a style.
+        grid.add_row(item.key, Text(label), Text(item.value))
         return grid
 
     def item_for(self, key: str) -> Optional[Item]:
@@ -725,10 +754,13 @@ class ChoiceScreen(MenuScreen):
             self.app.run_worker(self.apply(value, label), exclusive=True)
         return choose
 
+    def setter_command(self, value: str) -> tuple[str, ...]:
+        return self.setter, value
+
     async def apply(self, value: str, label: str) -> None:
         busy = BusyScreen(f"{self.title_text}: {label}…")
         await self.app.push_screen(busy)
-        rc, text = await self.app.run_action_captured(self.setter, value)
+        rc, text = await self.app.run_action_captured(*self.setter_command(value))
         self.app.pop_screen()
         if rc == 0:
             if text:
@@ -994,7 +1026,8 @@ class SetupVpinosScreen(MenuScreen):
             Item("5", "Remote Control", self.open(RemoteControlScreen), value=remote_control(),
                  help=f"Use a phone as a remote for this menu (a web page on port {REMOTE_PORT})."),
             Item("6", "Sound Cards", self.open(SoundCardsScreen),
-                 help="Switch off a sound card nothing plays through, such as a graphics card's HDMI audio."),
+                 help="Pick the default sound card and the speaker setups, or switch off a card "
+                      "nothing plays through, such as a graphics card's HDMI audio."),
         ]
         if settings_kept():
             items.append(Item("7", "Boot on startup", self.open(BootModeScreen), value=boot_mode_label(),
@@ -1241,43 +1274,129 @@ class RemoteControlScreen(ChoiceScreen):
 
 
 class SoundCardsScreen(MenuScreen):
-    """Every sound card, on or off. Selecting one switches it
-    (set-sound-card, captured) and stays here, so the new state shows."""
+    """Every sound card with its speaker setup, on or off, and which is
+    the default. Selecting one opens what can be done with it."""
 
     title_text = "Sound Cards"
-    cards: list[tuple[str, str, str]] = []
+    cards: list[SoundCard] = []
+    # fallback: stands in for a default that isn't connected or was
+    # never picked.
+    labels = {"default": "on [default]", "fallback": "on [default for now]"}
 
     def info(self) -> str:
         if not self.cards:
             return "No sound cards found."
-        return ("A card that is off is gone for VPinball, VPinFE and everything else, "
-                "after a reboot too. Select one to switch it on or off.")
+        return ("The default card plays everything that isn't set to another one. "
+                "A card that is off is gone for VPinball, VPinFE and everything else, "
+                "after a reboot too.")
 
     def items(self) -> list[Optional[Item]]:
         self.cards = sound_cards()
         items: list[Optional[Item]] = []
-        for n, (state, name, desc) in enumerate(self.cards, 1):
-            items.append(Item(str(n) if n <= 9 else "", desc, self.toggler(state, name, desc),
-                              value=state, id=f"card:{name}",
-                              help=f"Switch {desc} {'off' if state == 'on' else 'on'}."))
+        for n, card in enumerate(self.cards, 1):
+            setup = card.setup
+            if not setup and card.state != "off":
+                setup = "no speaker setup" if card.can_play else "no output"
+            items.append(Item(str(n) if n <= 9 else "", f"{card.desc} - {setup}" if setup else card.desc,
+                              self.opener(card), value=self.labels.get(card.state, card.state),
+                              id=f"card:{card.name}",
+                              help="Its speaker setup, whether it is the default, and on or off."))
         return items + [SEPARATOR, self.back_item()]
 
-    def toggler(self, state: str, name: str, desc: str) -> Callable[[], None]:
-        def toggle() -> None:
-            self.app.run_worker(self.apply("off" if state == "on" else "on", name, desc), exclusive=True)
-        return toggle
+    def opener(self, card: SoundCard) -> Callable[[], None]:
+        return lambda: self.app.push_screen(SoundCardScreen(self.path, card))
 
-    async def apply(self, value: str, name: str, desc: str) -> None:
-        await self.app.push_screen(BusyScreen(f"Switching {desc} {value}…"))
-        rc, text = await self.app.run_action_captured("set-sound-card", value, name)
+
+class SoundCardScreen(MenuScreen):
+    """One sound card: make it the default, pick its speaker setup, or
+    switch it on or off (set-sound-card, captured). Stays here, so the
+    new state shows. The default card can't be switched off, as the
+    default only moves by giving it to another card."""
+
+    def __init__(self, path: tuple[str, ...], card: SoundCard) -> None:
+        self.title_text = card.desc
+        super().__init__(path)
+        self.card: Optional[SoundCard] = card
+        self.card_name, self.desc = card.name, card.desc
+
+    def info(self) -> str:
+        if self.card is None:
+            return "This sound card isn't connected any more."
+        if self.card.state == "default":
+            return "This is the default sound card. To change that, make another card the default."
+        if self.card.state == "fallback":
+            return "It stands in for the default sound card, which isn't connected or was never picked."
+        if not self.card.can_play:
+            return "This sound card can't play sound, so it can't be the default."
+        return ""
+
+    def items(self) -> list[Optional[Item]]:
+        self.card = card = next((c for c in sound_cards() if c.name == self.card_name), None)
+        items: list[Optional[Item]] = []
+
+        def add(label: str, run: Callable[[], None], help_text: str, value: str = "") -> None:
+            items.append(Item(str(len(items) + 1), label, run, help=help_text, value=value))
+
+        if card and card.state != "default" and card.can_play:
+            add("Make default", self.setter("default", f"Making {self.desc} the default"),
+                "Play everything that isn't set to another card through this one."
+                + (" Switches it on first." if card.state == "off" else ""))
+        if card and card.state != "off" and card.can_play:
+            add("Speaker setup", self.pick_setup, "Stereo, surround 7.1 and what else this card has.",
+                card.setup or "none")
+        if card and card.state == "off":
+            add("Switch on", self.setter("on", f"Switching {self.desc} on"), "Make this card available again.")
+        elif card and card.state != "default":
+            add("Switch off", self.setter("off", f"Switching {self.desc} off"),
+                "Hide this card from VPinball, VPinFE and everything else.")
+        return items + [SEPARATOR, self.back_item()]
+
+    def pick_setup(self) -> None:
+        self.app.push_screen(SpeakerSetupScreen(self.path, self.card_name, "setup"))
+
+    def setter(self, value: str, doing: str) -> Callable[[], None]:
+        def choose() -> None:
+            self.app.run_worker(self.apply(value, doing), exclusive=True)
+        return choose
+
+    async def apply(self, value: str, doing: str) -> None:
+        await self.app.push_screen(BusyScreen(f"{doing}…"))
+        rc, text = await self.app.run_action_captured("set-sound-card", value, self.card_name)
         self.app.pop_screen()
         text = " ".join(text.split())
-        if rc == 0:
-            if text:
-                self.app.notify(text, timeout=5)
-        else:
-            self.app.push_screen(MessageScreen(text or f"Switching {desc} {value} failed (exit {rc})."))
-        self.rebuild()
+        if rc == 4:  # it has no speaker setup yet, and several to pick from
+            self.app.push_screen(SpeakerSetupScreen(self.path, self.card_name, "default"))
+        elif rc:
+            self.app.push_screen(MessageScreen(text or f"{doing} failed (exit {rc})."))
+        elif text:
+            self.app.notify(text, timeout=5)
+
+
+class SpeakerSetupScreen(ChoiceScreen):
+    """A sound card's speaker setups, its PipeWire profiles with an
+    output. purpose is setup to only set the one picked, or default to make
+    the card the default with it."""
+
+    title_text = "Speaker Setup"
+
+    def __init__(self, path: tuple[str, ...], card: str, purpose: str) -> None:
+        super().__init__(path)
+        self.card_name, self.purpose = card, purpose
+        self.current_setup = ""
+        self.choices = []
+        for current, connected, profile, desc in speaker_setups(card):
+            self.choices.append((profile, desc if connected else f"{desc} (not connected)", ""))
+            if current:
+                self.current_setup = profile
+
+    def info(self) -> str:
+        return "Pick what is connected to this card to make it the default." if self.purpose == "default" else ""
+
+    def current_value(self) -> str:
+        return self.current_setup
+
+    def setter_command(self, value: str) -> tuple[str, ...]:
+        return "set-sound-card", self.purpose, self.card_name, value
 
 
 class GpuDriverScreen(ChoiceScreen):

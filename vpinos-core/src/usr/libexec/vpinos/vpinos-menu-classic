@@ -278,7 +278,7 @@ remote_control_submenu() {
 }
 
 # Setup/Configuration > VPinOS > Sound Cards: one row per card, on or
-# off; picking one switches it (vpinos-sound-cards.sh).
+# off and which is the default; picking one asks what to do with it (vpinos-sound-cards.sh).
 sound_cards_submenu() {
     while true; do
         clear
@@ -290,10 +290,18 @@ sound_cards_submenu() {
         if [ "$count" = 0 ]; then
             echo "No sound cards found."
         else
-            printf '%s\n' "$cards" | awk -F '\t' '{ printf "%d) %s: %s\n", NR, $3, $1 }'
+            printf '%s\n' "$cards" | awk -F '\t' '
+                BEGIN { label["default"] = "on [default]"; label["fallback"] = "on [default for now]" }
+                {
+                    setup = $4
+                    if ($1 != "off" && setup == "") setup = ($5 == "0" ? "no output" : "no speaker setup")
+                    printf "%d) %s%s: %s\n", NR, $3, (setup == "" ? "" : " - " setup), ($1 in label ? label[$1] : $1)
+                }
+            '
             echo
             echo "A card that is off is gone for VPinball, VPinFE and"
-            echo "everything else, after a reboot too."
+            echo "everything else, after a reboot too. The default card"
+            echo "plays everything that isn't set to another one."
         fi
         echo "q) Back"
         echo "=============================="
@@ -307,19 +315,106 @@ sound_cards_submenu() {
                     continue
                 fi
                 line=$(printf '%s\n' "$cards" | sed -n "${choice}p")
-                state=$(printf '%s' "$line" | cut -f1)
-                name=$(printf '%s' "$line" | cut -f2)
-                if [ "$state" = on ]; then
-                    echo "Switching it off..."
-                    action_set_sound_card off "$name"
-                else
-                    echo "Switching it on..."
-                    action_set_sound_card on "$name"
-                fi
-                after_set $?
+                sound_card_submenu "$(printf '%s' "$line" | cut -f2)"
                 ;;
         esac
     done
+}
+
+# What can be done with one card: sound_card_submenu <name>. The items
+# depend on the card, so they are numbered as they are shown.
+sound_card_submenu() {
+    while true; do
+        card=$(/usr/libexec/vpinos/vpinos-sound-cards.sh list | awk -F '\t' -v n="$1" '$2 == n')
+        [ -n "$card" ] || return
+        state=$(printf '%s' "$card" | cut -f1)
+        setup=$(printf '%s' "$card" | cut -f4)
+        setups=$(printf '%s' "$card" | cut -f5)
+        clear
+        print_logo
+        echo "         $(printf '%s' "$card" | cut -f3)"
+        echo "=============================="
+        case "$state" in
+            default)
+                echo "This is the default sound card. To change that, make"
+                echo "another card the default."
+                echo
+                ;;
+            fallback)
+                echo "It stands in for the default sound card, which isn't"
+                echo "connected or was never picked."
+                echo
+                ;;
+        esac
+        items=
+        if [ "$state" != default ] && [ "$setups" != 0 ]; then
+            items="$items default"
+            echo "$(echo $items | wc -w)) Make default"
+        fi
+        if [ "$state" != off ] && [ "$setups" != 0 ]; then
+            items="$items setup"
+            echo "$(echo $items | wc -w)) Speaker setup: ${setup:-none}"
+        fi
+        if [ "$state" = off ]; then
+            items="$items on"
+            echo "$(echo $items | wc -w)) Switch on"
+        elif [ "$state" != default ]; then
+            items="$items off"
+            echo "$(echo $items | wc -w)) Switch off"
+        fi
+        echo "q) Back"
+        echo "=============================="
+        choose
+        case "$choice" in
+            q|Q) return ;;
+            [1-9]) item=$(echo $items | cut -d ' ' -f "$choice" -s) ;;
+            *) item= ;;
+        esac
+        # cut -s drops a line without a space: a single item.
+        [ "$choice" = 1 ] && item=$(echo $items | cut -d ' ' -f 1)
+        case "$item" in
+            default)
+                echo "Making it the default..."
+                action_set_sound_card default "$1"
+                rc=$?
+                if [ $rc = 4 ]; then
+                    speaker_setup_submenu "$1" default
+                else
+                    after_set $rc
+                fi
+                ;;
+            setup) speaker_setup_submenu "$1" setup ;;
+            on|off)
+                echo "Switching it $item..."
+                action_set_sound_card "$item" "$1"
+                after_set $?
+                ;;
+            *) invalid ;;
+        esac
+    done
+}
+
+# Picks a card's speaker setup: speaker_setup_submenu <name> <action>,
+# setup to only set it, default to make the card the default with it.
+speaker_setup_submenu() {
+    list=$(/usr/libexec/vpinos/vpinos-sound-cards.sh setups "$1")
+    echo
+    echo "Speaker setup:"
+    printf '%s\n' "$list" | awk -F '\t' '{ printf "%d) %s%s%s\n", NR, $4, ($2 == "no" ? " (not connected)" : ""), ($1 == "*" ? " [current]" : "") }'
+    echo "q) Cancel, no change"
+    choose
+    case "$choice" in
+        q|Q) return ;;
+        ''|*[!0-9]*) invalid; return ;;
+    esac
+    profile=$(printf '%s\n' "$list" | awk -F '\t' -v n="$choice" 'NR == n { print $3 }')
+    if [ -z "$profile" ]; then
+        invalid
+        return
+    fi
+    echo "Switching to it..."
+    action_set_sound_card "$2" "$1" "$profile"
+    after_set $?
 }
 
 gpu_driver_submenu() {
