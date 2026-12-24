@@ -1,0 +1,26 @@
+# Empties the VPinOS logs in /var/log at every boot -- see
+# /usr/libexec/vpinos/vpinos-logs-reset.sh.
+#
+# DefaultDependencies=no + Before=sysinit.target: runs before every
+# ordinary service and before anyone can log in, so before anything
+# that writes these logs (the menu and vpinos-launch from tty1's login,
+# vpinos-remote, vpinos-console-rotation, vpinos-fetch-tables).
+# After=systemd-remount-fs.service: root can boot read-only and be
+# remounted rw by it, the same reason as vpinos-hosts.service.
+#
+# Not started on install or upgrade (debian/rules): an upgrade runs
+# mid-session, often from Update VPinOS, which logs to vpinos-menu.log
+# while it runs.
+[Unit]
+Description=VPinOS: start the VPinOS logs empty
+DefaultDependencies=no
+After=systemd-remount-fs.service local-fs.target
+Before=sysinit.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/vpinos/vpinos-logs-reset.sh
+
+[Install]
+WantedBy=sysinit.target

@@ -1,0 +1,78 @@
+#!/bin/bash
+# vpinos-log-cap LOG COMMAND [ARGS...]
+#
+# Runs COMMAND (exec, so it keeps this PID and its exit status) with its
+# stdout and stderr appended to LOG, but stops writing once LOG reaches
+# LIMIT bytes. Past that it writes one line saying so, then keeps
+# reading and throws the rest away: exiting instead would kill COMMAND
+# with SIGPIPE. When the last writer closes, it writes how much it
+# dropped.
+#
+# Why: VPX's video player spins on a video it can't decode (FFmpeg
+# "Invalid NAL unit size" + "MediaPlayer: unable to send packet", four
+# lines per packet, no frame pacing) and a cabinet left running
+# overnight wrote 616 GB to /var/log/vpinos-launch.log, filling the
+# disk (a real report, 2026-12-23). Any program whose whole output goes
+# to a log can do the same, so vpinos-launch (the client and Hyprland)
+# and the WiVRn server all go through this.
+#
+# The limit is for the whole file, not for one run: the logs start
+# empty at every boot (vpinos-logs.service), so this caps each log at
+# LIMIT per boot. Keeps the start of the output rather than the end:
+# the first lines say what went wrong.
+#
+# bash, for process substitution: the capper is a child connected by an
+# anonymous pipe, so COMMAND can be exec'd (vpinos-launch relies on
+# Hyprland keeping its PID) and no FIFO is needed (the WiVRn unit has
+# ProtectSystem=strict, nowhere to create one). The capper ends when
+# every process holding the pipe has closed it, so a child the command
+# leaves running (vpinfe's vpinball, wivrn-dashboard's wivrn-server)
+# keeps logging instead of getting SIGPIPE.
+#
+# GNU head -c reads exactly what it's asked for from a pipe, so nothing
+# past the limit is lost or written, and it writes each chunk as it
+# reads it: the log stays as current as a plain redirect.
+
+LIMIT=$((50 * 1024 * 1024))
+
+if [ "$#" -lt 2 ]; then
+    echo "usage: vpinos-log-cap LOG COMMAND [ARGS...]" >&2
+    exit 2
+fi
+log=$1
+shift
+
+cap() {
+    # Ignored (and so for head and wc too): stopping a unit or a
+    # session signals every process in it, and the capper would die
+    # before writing the command's last lines, still in the pipe. It
+    # ends by itself at EOF, as soon as the last writer has exited.
+    trap '' TERM HUP INT
+    size=$(stat -c %s -- "$log" 2>/dev/null) || size=0
+    room=$((LIMIT - size))
+    # Already full from an earlier run this boot, which wrote the line
+    # saying so: drop this run's output without another one.
+    if [ "$room" -le 0 ]; then
+        cat >/dev/null
+        return
+    fi
+    head -c "$room" >>"$log"
+    # head stopped at the limit or at EOF: one more byte tells which.
+    if [ "$(head -c 1 | wc -c)" -gt 0 ]; then
+        printf '\n%s: vpinos-log-cap: %s is at its %d MB limit, dropping the rest of this output until the next boot\n' \
+            "$(date -Is)" "$log" "$((LIMIT / 1024 / 1024))" >>"$log"
+        dropped=$(($(wc -c) + 1))
+        printf '%s: vpinos-log-cap: dropped %d bytes\n' "$(date -Is)" "$dropped" >>"$log"
+    fi
+}
+
+# LOG can't be written (missing, or not ours): run COMMAND anyway with
+# its output thrown away. A plain `>>LOG` redirect failing would have
+# kept it from starting at all, and a log is no reason not to start the
+# menu.
+if ! { : >>"$log"; } 2>/dev/null; then
+    exec "$@" >/dev/null 2>&1
+fi
+
+exec > >(cap) 2>&1
+exec "$@"

@@ -75,6 +75,14 @@ case "$1" in
         # README, "Beta channel (retired)"). The installed vpinfe isn't
         # touched.
         rm -f /etc/apt/sources.list.d/vpinos-beta.list
+        # The WiVRn server's log drop-in moved to
+        # /usr/lib/systemd/user/wivrn.service.d/vpinos-log.conf (core
+        # 1.1.73), which caps the log through vpinos-log-cap. The old
+        # copy vpinos-vr-setup.sh wrote in /etc has the same name and
+        # would override it. A running server keeps its old settings
+        # until VR > Stop/Start or a reboot.
+        rm -f /etc/systemd/user/wivrn.service.d/vpinos-log.conf
+        rmdir /etc/systemd/user/wivrn.service.d 2>/dev/null || true
         # hyprland-installer.conf is no longer seeded: hyprland.conf's
         # windowed mode replaced it. Cabinets seeded before that keep
         # their copy, and vpinos-launch still falls back to it while
@@ -204,6 +212,8 @@ EOF
             # The menu, launcher and fetch service append to these as
             # `vpinos`; a non-root process can append to an existing
             # writable file in /var/log but can't create one there.
+            # vpinos-logs.service empties them (and creates them) at
+            # every boot; this covers the time until the next one.
             for log in vpinos-launch vpinos-hyprland vpinos-menu vpinos-tables; do
                 if [ ! -e "/var/log/$log.log" ]; then
                     touch "/var/log/$log.log"

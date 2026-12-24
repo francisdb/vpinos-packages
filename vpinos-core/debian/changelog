@@ -1,3 +1,18 @@
+vpinos-core (1.1.73) trixie; urgency=medium
+
+  * The VPinOS logs in /var/log can no longer fill the disk. A program's
+    output stops going to its log once the log reaches 50 MB: one line
+    says so, and the rest is dropped. This covers Visual Pinball, VPinFE
+    and everything else started from the menu (vpinos-launch.log),
+    Hyprland (vpinos-hyprland.log) and the VR server
+    (vpinos-wivrn.log). A table left running all night with a video
+    Visual Pinball couldn't play wrote 616 GB to vpinos-launch.log.
+  * The logs start empty at every boot. They're for the session in
+    front of you and aren't kept or rotated. An oversized log from
+    before this update is emptied at the next boot.
+
+ -- Superhac <superhac007@gmail.com>  Thu, 24 Dec 2026 08:08:56 -0600
+
 vpinos-core (1.1.72) trixie; urgency=medium
 
   * Setup/Configuration > VPinOS > Sound Cards can now set the default

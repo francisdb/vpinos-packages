@@ -123,6 +123,14 @@ export XDG_RUNTIME_DIR="$runtime_dir"
 
 log_file="/var/log/vpinos-launch.log"
 
+# The client's output and Hyprland's go to their logs through
+# vpinos-log-cap, which stops writing at its size limit (one line says
+# so) and drops the rest. A VPX table left running overnight once wrote
+# 616 GB here and filled the disk. The logs start empty at every boot
+# (vpinos-logs.service). The one-line messages this script writes
+# itself go straight to $log_file.
+log_cap=/usr/libexec/vpinos/vpinos-log-cap
+
 # Captured before `exec` replaces this process with Hyprland -- `exec`
 # keeps the same PID, so this is Hyprland's PID too, letting
 # launch_client (below) stop it once its client exits.
@@ -458,10 +466,10 @@ launch_client() {
         # no known child-process-spawning behavior, so they're the
         # only ones that still get prompt line-buffered logging below.
         installer | x11 | vpinfe | vpinfe-gamepadtest | vpxconfig | vpinos-config | chrome | windowed | wivrn-dashboard)
-            "$@" >>"$log_file" 2>&1
+            "$log_cap" "$log_file" "$@"
             ;;
         *)
-            stdbuf -oL -eL "$@" >>"$log_file" 2>&1
+            "$log_cap" "$log_file" stdbuf -oL -eL "$@"
             ;;
     esac
     rc=$?
@@ -778,5 +786,9 @@ hypr_exec=/usr/bin/Hyprland
 if [ "$nvidia_ok" = 1 ] && [ "$gpu_mode" = nvidia-legacy ] && [ -x /lib64/ld-linux-x86-64.so.2 ]; then
     hypr_exec="/lib64/ld-linux-x86-64.so.2 /usr/bin/Hyprland"
 fi
+# Through vpinos-log-cap (see $log_cap above), which execs Hyprland:
+# the PID stays this script's, which find_hypr_instance and
+# launch_client's kill rely on, and /usr/bin/Hyprland is still exec'd
+# directly, so it keeps its cap_sys_nice.
 # shellcheck disable=SC2086
-exec $hypr_exec $hypr_flags --config "$hypr_config" >>/var/log/vpinos-hyprland.log 2>&1
+exec "$log_cap" /var/log/vpinos-hyprland.log $hypr_exec $hypr_flags --config "$hypr_config"

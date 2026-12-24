@@ -131,16 +131,9 @@ case "$1" in
         # run on every cabinet boot just because WiVRn is installed.
         systemctl --global disable wivrn.service 2>/dev/null || true
 
-        # Send the server's output to a plain log file vpinos can always
-        # read (VR > Show server log, and the pairing PIN), rather than
-        # depending on whether the user journal is readable on this
-        # system's journald setup.
-        mkdir -p /etc/systemd/user/wivrn.service.d
-        cat >/etc/systemd/user/wivrn.service.d/vpinos-log.conf <<'EOF'
-[Service]
-StandardOutput=append:/var/log/vpinos-wivrn.log
-StandardError=append:/var/log/vpinos-wivrn.log
-EOF
+        # The server's output goes to /var/log/vpinos-wivrn.log through
+        # vpinos-log-cap: vpinos-core ships the drop-in,
+        # /usr/lib/systemd/user/wivrn.service.d/vpinos-log.conf.
         touch /var/log/vpinos-wivrn.log
         chown vpinos:vpinos /var/log/vpinos-wivrn.log
 
