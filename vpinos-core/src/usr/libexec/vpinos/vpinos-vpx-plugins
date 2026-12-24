@@ -40,7 +40,7 @@ load() {
         "" | *[!a-z0-9-]*) echo "vpinos-vpx-plugins: bad plugin id '$1'" >&2; return 1 ;;
     esac
     [ -f "$CATALOG/$1.conf" ] || { echo "vpinos-vpx-plugins: no plugin '$1'" >&2; return 1; }
-    ID="" NAME="" PACKAGE="" ARCHS=""
+    ID="" NAME="" PACKAGE="" ARCHS="" ORDER=""
     . "$CATALOG/$1.conf"
     [ -n "$ID" ] && [ -n "$PACKAGE" ]
 }
@@ -144,11 +144,14 @@ cmd_state() {
     if [ -n "$(pkg_version "$PACKAGE")" ]; then echo installed; else echo "not installed"; fi
 }
 
+# list: the plugin ids in menu order: by ORDER (a number, default 50,
+# lower first), then by NAME. Same order as vpinos_menu.py's vpx_plugins().
 cmd_list() {
     for id in $(ids); do
         load "$id" 2>/dev/null || continue
-        printf '%s\t%s\n' "$NAME" "$id"
-    done | sort -f | cut -f2
+        case "$ORDER" in "" | *[!0-9]*) ORDER=50 ;; esac
+        printf '%s\t%s\t%s\n' "$ORDER" "$NAME" "$id"
+    done | sort -t "$(printf '\t')" -k1,1n -k2,2f | cut -f3
 }
 
 # ini_setup: VPX_INI for the current prefdir, making sure the file exists

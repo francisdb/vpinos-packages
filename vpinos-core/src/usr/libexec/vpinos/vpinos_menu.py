@@ -443,14 +443,20 @@ VPX_PLUGIN_CATALOG = "/usr/share/vpinos/vpx-plugins"
 def vpx_plugins() -> list[dict[str, str]]:
     """Setup/Configuration > VPX > VPX Addon Plugins' catalog (notes/vpx-plugins.md): one
     KEY="value" file per plugin, the same files the shell side sources.
-    "id" is the file name, which the actions take. Sorted by NAME."""
+    "id" is the file name, which the actions take. Sorted by ORDER (a
+    number, default 50, lower first), then NAME; vpinos-vpx-plugins list
+    uses the same order."""
     found = []
     for path in glob.glob(os.path.join(VPX_PLUGIN_CATALOG, "*.conf")):
         fields = dict(re.findall(r'^([A-Z_]+)="([^"]*)"', read(path), re.M))
         fields["id"] = os.path.basename(path)[:-len(".conf")]
         if fields.get("ID") and fields.get("NAME") and fields.get("PACKAGE"):
             found.append(fields)
-    return sorted(found, key=lambda p: p["NAME"].lower())
+    def order(p: dict[str, str]) -> int:
+        value = p.get("ORDER", "")
+        return int(value) if value.isdigit() else 50
+
+    return sorted(found, key=lambda p: (order(p), p["NAME"].lower()))
 
 
 def vpx_plugin_state(plugin_id: str) -> str:
