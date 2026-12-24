@@ -679,14 +679,19 @@ action_set_remote_control() {
 }
 
 # Setup/Configuration > VPinOS > Sound Cards: switches one card on or
-# off (vpinos-sound-cards.sh, which logs it and says what it did). Exit
-# 3 when it refuses, like the other setters: the last card left on
-# stays on.
+# off, makes it the default or picks its speaker setup
+# (vpinos-sound-cards.sh, which logs it and says what it did). Exit 3
+# when it refuses, like the other setters: the last card left on and the
+# default card stay on, and a card that can't play can't be the default.
+# Exit 4 when a card needs a speaker setup to be the default: pick one
+# and give it to default.
 action_set_sound_card() {
     case "$1" in
         on) /usr/libexec/vpinos/vpinos-sound-cards.sh enable "$2" ;;
         off) /usr/libexec/vpinos/vpinos-sound-cards.sh disable "$2" ;;
-        *) echo "usage: set-sound-card on|off <name>" >&2; return 2 ;;
+        default) /usr/libexec/vpinos/vpinos-sound-cards.sh default "$2" ${3:+"$3"} ;;
+        setup) /usr/libexec/vpinos/vpinos-sound-cards.sh setup "$2" "$3" ;;
+        *) echo "usage: set-sound-card on|off <name> | default <name> [<profile>] | setup <name> <profile>" >&2; return 2 ;;
     esac
 }
 
