@@ -1,3 +1,23 @@
+vpinos-core (1.1.72) trixie; urgency=medium
+
+  * Setup/Configuration > VPinOS > Sound Cards can now set the default
+    sound card and each card's speaker setup (stereo, surround 7.1 and
+    what else the card has), not only switch cards on and off. Select a
+    card for Make default, Speaker setup, or Switch on/off. Making a
+    card that is off the default switches it on first, and a card
+    without a speaker setup asks for one. Both choices hold after a
+    reboot; VPinOS Configuration's Sound Output sets the same things.
+  * The list shows each card's speaker setup and which card is the
+    default. If the default card is unplugged, or none was ever picked,
+    the card used instead shows "on [default for now]".
+  * The default card can't be switched off: make another card the
+    default first. A card that can't play sound, such as a microphone,
+    can't be the default. A sound device picked in VPinball's own
+    settings is used instead of the default.
+  * Thanks to Francis De Brabandere.
+
+ -- Superhac <superhac007@gmail.com>  Thu, 24 Dec 2026 05:51:46 -0600
+
 vpinos-core (1.1.71) trixie; urgency=medium
 
   * Testing > Monitor Test shows a test pattern on every screen at once:
