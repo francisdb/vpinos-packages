@@ -1,3 +1,12 @@
+vpinos-core (1.1.77) trixie; urgency=medium
+
+  * Setup/Configuration > VPX > VPX Addon Plugins offers JS Media (amd64
+    and arm64), which runs the backbox and LCD screens of tables with a
+    JavaScript media controller (GLF/MPF) inside Visual Pinball. The
+    table's media-controller folder goes next to the table.
+
+ -- Superhac <superhac007@gmail.com>  Fri, 25 Dec 2026 21:03:59 -0600
+
 vpinos-core (1.1.76) trixie; urgency=medium
 
   * Menu formatting in Setup/Configuration > VPX > VPX Addon Plugins.
