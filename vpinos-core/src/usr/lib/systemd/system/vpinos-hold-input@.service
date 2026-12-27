@@ -1,0 +1,12 @@
+# Keeps one /dev/input device open, so the kernel keeps reading the board
+# when no program does. Started by 61-vpinos-pincontrol2.rules when the
+# board is plugged in; BindsTo stops it when it's unplugged. Opening
+# doesn't grab the device: every other program still gets its events.
+[Unit]
+Description=Keep /dev/input/%i open
+BindsTo=dev-input-%i.device
+After=dev-input-%i.device
+
+[Service]
+StandardInput=file:/dev/input/%i
+ExecStart=/usr/bin/sleep infinity

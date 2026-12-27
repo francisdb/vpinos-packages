@@ -24,6 +24,8 @@ override_dh_auto_install:
 # restarts it on upgrade if it's on. --no-stop-on-upgrade: without it
 # debhelper stops it in preinst, and it stayed off after every update
 # until a reboot (core 1.1.52-1.1.54).
+# vpinos-hold-input@.service isn't listed: udev starts it
+# (61-vpinos-pincontrol2.rules).
 override_dh_installsystemd:
 	dh_installsystemd --no-start vpinos-hosts.service
 	dh_installsystemd --no-start vpinos-persistence.service

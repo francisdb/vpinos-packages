@@ -1,0 +1,21 @@
+# PinControl 2 (Arduino Leonardo, 2341:8036). Its plunger and nudge axes
+# are an input device of their own, without buttons. udev takes that for
+# an accelerometer, and SDL (so VPX) then doesn't list it as a joystick.
+#
+# 2341:8036 is every stock Leonardo, so this only touches the input
+# devices udev flagged as an accelerometer. Must sort after
+# 60-input-id.rules, which sets the flag, and before 70-joystick.rules
+# and 70-uaccess.rules, which use ID_INPUT_JOYSTICK.
+#
+# vpinos-hold-input@.service keeps the axis device open: the firmware
+# waits up to 250 ms per report while nobody reads it, and the buttons
+# lag with it.
+#
+# A local override goes in /etc/udev/rules.d/61-vpinos-pincontrol2.rules.
+
+ACTION=="remove", GOTO="vpinos_pincontrol2_end"
+SUBSYSTEM!="input", GOTO="vpinos_pincontrol2_end"
+ENV{ID_INPUT_ACCELEROMETER}!="1", GOTO="vpinos_pincontrol2_end"
+ATTRS{idVendor}=="2341", ATTRS{idProduct}=="8036", ENV{ID_INPUT_ACCELEROMETER}="", ENV{ID_INPUT_JOYSTICK}="1", ENV{.VPINOS_PC2}="1"
+ENV{.VPINOS_PC2}=="1", KERNEL=="event*", TAG+="systemd", ENV{SYSTEMD_WANTS}+="vpinos-hold-input@%k.service"
+LABEL="vpinos_pincontrol2_end"

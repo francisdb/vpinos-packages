@@ -302,6 +302,10 @@ EOF
             udevadm control --reload-rules || true
             udevadm trigger --subsystem-match=usb --subsystem-match=tty \
                 --subsystem-match=hidraw || true
+            # 61-vpinos-pincontrol2.rules, only for the input devices it
+            # could apply to.
+            udevadm trigger --subsystem-match=input \
+                --property-match=ID_INPUT_ACCELEROMETER=1 || true
         fi
         ;;
 esac
