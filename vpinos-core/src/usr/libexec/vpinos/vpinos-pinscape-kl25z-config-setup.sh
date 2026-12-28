@@ -13,7 +13,8 @@
 # dialogs). USB access needs nothing more: its udev rule only adds uaccess,
 # which a seatd cabinet ignores, but 70-vpinos-usb-open.rules already opens
 # hidraw to plugdev. Its firmware install mounts the KL25Z's boot loader
-# drive with udisksctl, which the image doesn't carry. Needs internet; on
+# drive with udisksctl; since 0.2.1 the package depends on udisks2, so apt
+# pulls it in here (not tested yet on a seatd cabinet). Needs internet; on
 # the live USB it's lost on reboot, same as any other apt install into the
 # overlay.
 #

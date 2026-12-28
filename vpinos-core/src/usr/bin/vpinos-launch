@@ -642,10 +642,23 @@ if [ "$(cat /etc/vpinos/gpu-driver 2>/dev/null)" = nvidia-legacy ] \
     export LD_LIBRARY_PATH="$legacy/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
     export GBM_BACKENDS_PATH="$legacy/lib/gbm"
     export PATH="$legacy/bin:$PATH"
-    echo "$(date -Is): vpinos-launch: NVIDIA legacy driver loaded -- libraries from $legacy" >>"$log_file"
+    # Explicit sync off, for the client only (unset again right after
+    # launch_client forks, so Hyprland never sees it). With three VPX
+    # windows (Playfield, Backglass, ScoreView) under 580, VPX froze
+    # within about a minute in every SyncMode; this variable fixed it on
+    # a user's GTX 1070 (2026-12-27). See notes/nvidia-proprietary.md,
+    # "Three VPX windows freeze". A user's own setting wins.
+    if [ -z "${__NV_DISABLE_EXPLICIT_SYNC+x}" ]; then
+        export __NV_DISABLE_EXPLICIT_SYNC=1
+        legacy_explicit_sync_set=1
+    fi
+    echo "$(date -Is): vpinos-launch: NVIDIA legacy driver loaded -- libraries from $legacy, __NV_DISABLE_EXPLICIT_SYNC=${__NV_DISABLE_EXPLICIT_SYNC:-} for the client" >>"$log_file"
 fi
 
 launch_client "$@" &
+if [ "${legacy_explicit_sync_set:-0}" = 1 ]; then
+    unset __NV_DISABLE_EXPLICIT_SYNC
+fi
 
 # Nvidia-specific GL/EGL vendor env vars -- a real report, confirmed
 # directly, of vpxconfig's Tk UI rendering with invisible controls
