@@ -1,3 +1,12 @@
+vpinos-core (1.1.82) trixie; urgency=medium
+
+  * PinControl 2: the plunger now rests at Visual Pinball's rest position
+    and uses its full travel. The board reports rest at the end of its
+    range, while Visual Pinball expects it in the middle. Restart Visual
+    Pinball if it's running during the update.
+
+ -- Superhac <superhac007@gmail.com>  Tue, 29 Dec 2026 06:40:11 -0600
+
 vpinos-core (1.1.81) trixie; urgency=medium
 
   * Heavier tables now hold the display's refresh rate with Frame Pacing,

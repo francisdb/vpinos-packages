@@ -11,6 +11,15 @@
 # waits up to 250 ms per report while nobody reads it, and the buttons
 # lag with it.
 #
+# EVDEV_ABS_02 is the plunger's range. The board reports about -32767 at
+# rest and 32767 fully pulled, but SDL and VPX take the middle of the
+# range for rest, and VPX has no offset setting. -98049:32767 puts rest
+# in the middle. SDL reads the range when it opens the joystick, so it
+# has to be set here. bcdDevice 0100 is the original firmware, but also
+# the Arduino default: another Leonardo with an axis-only input device
+# gets this range too, and needs the override below if its plunger
+# already rests in the middle.
+#
 # A local override goes in /etc/udev/rules.d/61-vpinos-pincontrol2.rules.
 
 ACTION=="remove", GOTO="vpinos_pincontrol2_end"
@@ -18,4 +27,5 @@ SUBSYSTEM!="input", GOTO="vpinos_pincontrol2_end"
 ENV{ID_INPUT_ACCELEROMETER}!="1", GOTO="vpinos_pincontrol2_end"
 ATTRS{idVendor}=="2341", ATTRS{idProduct}=="8036", ENV{ID_INPUT_ACCELEROMETER}="", ENV{ID_INPUT_JOYSTICK}="1", ENV{.VPINOS_PC2}="1"
 ENV{.VPINOS_PC2}=="1", KERNEL=="event*", TAG+="systemd", ENV{SYSTEMD_WANTS}+="vpinos-hold-input@%k.service"
+ENV{.VPINOS_PC2}=="1", KERNEL=="event*", ATTRS{idVendor}=="2341", ATTRS{bcdDevice}=="0100", ENV{EVDEV_ABS_02}="-98049:32767", IMPORT{builtin}="keyboard"
 LABEL="vpinos_pincontrol2_end"
