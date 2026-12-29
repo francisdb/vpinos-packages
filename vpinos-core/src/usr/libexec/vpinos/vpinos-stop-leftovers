@@ -1,0 +1,85 @@
+#!/bin/sh
+# Stops programs left over from a vpinos-launch session whose Hyprland is
+# gone. vpinos-launch stops Hyprland when its client exits; this is the
+# other direction: a hung VPX survived SUPER+SHIFT+Escape (or a Hyprland
+# crash) without a window, and kept the sound, the GPU memory and
+# PinMAME from the next one (a real report, 2026-12-29).
+#
+# vpinos-launch gives VPX and VPinFE sessions
+# VPINOS_CLIENT_SESSION=<Hyprland's PID>.<its start time>. Everything the
+# client starts inherits it, also VPX from VPinFE, which runs in a
+# process session of its own. A process is a leftover when it has the
+# mark and that Hyprland no longer runs, so another VPX (started by hand,
+# or in a session that's still up) is never touched. The installer and
+# the other clients have no mark.
+#
+# TERM first, KILL for what's still there after 5 s. Gives up 3 s later:
+# a process stuck in the GPU driver can't be killed at all, and the next
+# start must not wait for it forever.
+#
+# Run by vpinos-launch when Hyprland has ended and before every start.
+
+log_file="${VPINOS_LAUNCH_LOG:-/var/log/vpinos-launch.log}"
+
+say() {
+    { echo "$(date -Is): vpinos-stop-leftovers: $*" >>"$log_file"; } 2>/dev/null || true
+}
+
+# True while the session's Hyprland runs. The start time (field 22 of
+# stat) tells it from a later process with the same PID; `exec` changes
+# neither. Everything up to the last ")" is cut off first: the name in
+# there can hold spaces. A zombie counts as gone.
+session_alive() {
+    stat=$(cat "/proc/${1%%.*}/stat" 2>/dev/null) || return 1
+    # shellcheck disable=SC2086
+    set -- "$1" ${stat##*) }
+    [ "$2" != Z ] && [ "${21}" = "${1#*.}" ]
+}
+
+# PIDs of the leftovers. A zombie's environ is empty, so it isn't listed.
+leftovers() {
+    grep -lzsE '^VPINOS_CLIENT_SESSION=[0-9]+\.[0-9]+$' /proc/[0-9]*/environ | while read -r env_file; do
+        pid=${env_file#/proc/}
+        pid=${pid%/environ}
+        [ "$pid" != "$$" ] && [ "$pid" != "$PPID" ] || continue
+        session=$(tr '\0' '\n' 2>/dev/null <"$env_file" | sed -n 's/^VPINOS_CLIENT_SESSION=//p' | head -n1)
+        [ -n "$session" ] || continue
+        session_alive "$session" || echo "$pid"
+    done
+}
+
+# Waits up to $1 seconds for the leftovers to go.
+wait_gone() {
+    i=$(($1 * 5))
+    while [ "$i" -gt 0 ]; do
+        [ -n "$(leftovers)" ] || return 0
+        sleep 0.2
+        i=$((i - 1))
+    done
+    [ -z "$(leftovers)" ]
+}
+
+names() {
+    for pid in $1; do
+        printf '%s(%s) ' "$(cat "/proc/$pid/comm" 2>/dev/null)" "$pid"
+    done
+}
+
+# A client whose display just went away usually exits by itself.
+wait_gone "${1:-0}" && exit 0
+
+pids=$(leftovers)
+[ -n "$pids" ] || exit 0
+say "the session's Hyprland is gone, stopping $(names "$pids")"
+# shellcheck disable=SC2086
+kill -TERM $pids 2>/dev/null
+wait_gone 5 && exit 0
+
+pids=$(leftovers)
+say "still running after 5 s, killing $(names "$pids")"
+# shellcheck disable=SC2086
+[ -z "$pids" ] || kill -KILL $pids 2>/dev/null
+wait_gone 3 && exit 0
+
+say "couldn't kill $(names "$(leftovers)")"
+exit 0

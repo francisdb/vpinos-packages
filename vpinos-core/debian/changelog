@@ -1,3 +1,13 @@
+vpinos-core (1.1.83) trixie; urgency=medium
+
+  * A hung Visual Pinball no longer stays behind when its session ends
+    (Super+Shift+Escape, or Hyprland crashing), where it kept the sound
+    and the graphics card from the next start. It's now stopped within
+    about 10 seconds, also when VPinFE started it, and checked for again
+    before every start.
+
+ -- Superhac <superhac007@gmail.com>  Tue, 29 Dec 2026 07:10:49 -0600
+
 vpinos-core (1.1.82) trixie; urgency=medium
 
   * PinControl 2: the plunger now rests at Visual Pinball's rest position

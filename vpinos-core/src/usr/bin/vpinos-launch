@@ -136,6 +136,19 @@ log_cap=/usr/libexec/vpinos/vpinos-log-cap
 # launch_client (below) stop it once its client exits.
 compositor_pid=$$
 
+# Marks what a VPX or VPinFE session starts, so vpinos-stop-leftovers can
+# stop it once this run's Hyprland is gone (see there). PID plus start
+# time (field 22 of stat, the 20th after the name); `exec` keeps both.
+# Never the installer: killed while partitioning, it could leave a disk
+# half done. Unset first, so nothing inherits an earlier session's mark.
+unset VPINOS_CLIENT_SESSION
+client_session=""
+case "$client_name" in
+    vpinball | vpinfe | vpinfe-gamepadtest)
+        client_session="$compositor_pid.$(sed 's/.*) //' "/proc/$compositor_pid/stat" | cut -d' ' -f20)"
+        ;;
+esac
+
 wait_for_glob() {
     # Polls for a glob pattern to match a real file, up to ~30s.
     # Prints the first match and returns 0, or prints nothing and
@@ -416,6 +429,23 @@ launch_client() {
     # none of those changes could ever have mattered if the script was
     # dying before it could log anything about them. vpinball never hit
     # this because it happens to exit 0.
+    #
+    # The other direction of the kill below: Hyprland can end while the
+    # client hangs (SUPER+SHIFT+Escape, a crash). Wait for it in the
+    # background and stop what's left of this session, after 3 s to exit
+    # by itself. HUP is ignored so that a dropped SSH connection doesn't
+    # end the wait. Its output goes nowhere: holding on to the terminal
+    # would keep an SSH session open. The export stays in this subshell,
+    # so Hyprland doesn't get the mark.
+    if [ -n "$client_session" ]; then
+        (
+            trap - EXIT TERM
+            trap '' HUP
+            tail --pid="$compositor_pid" -f /dev/null
+            exec /usr/libexec/vpinos/vpinos-stop-leftovers 3
+        ) </dev/null >/dev/null 2>&1 &
+        export VPINOS_CLIENT_SESSION="$client_session"
+    fi
     set +e
     case "$client_name" in
         # Plain run, no stdbuf, for any client that spawns its OWN
@@ -482,6 +512,11 @@ launch_client() {
     # returning to the menu.
     kill "$compositor_pid" 2>/dev/null || true
 }
+
+# Anything a previous session left running (see launch_client) goes first:
+# it would keep the sound and the GPU, and the driver switch below can't
+# unload a module that's in use. Returns at once when there's nothing.
+/usr/libexec/vpinos/vpinos-stop-leftovers || true
 
 # Switches which GPU kernel module is bound (per /etc/vpinos/gpu-driver,
 # see vpinos-menu's "GPU Driver" option) before anything graphical
