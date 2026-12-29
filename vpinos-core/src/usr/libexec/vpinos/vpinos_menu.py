@@ -1614,7 +1614,7 @@ class ToolsScreen(MenuScreen):
     def items(self) -> list[Optional[Item]]:
         return [
             Item("1", "System", self.open(ToolsSystemScreen),
-                 help="System info, and resetting a live USB's saved settings."),
+                 help="System info, monitor brightness and colors, and resetting a live USB's saved settings."),
             Item("2", "VPX", self.open(ToolsVpxScreen), help="VPX Editor, vpxtool and the PuP Layer Editor."),
             Item("3", "DOF", self.open(ToolsDofScreen), help="Pinscape-Cross, the PinOne Config Tool and Pinscape Config (KL25Z), for cabinet boards."),
             Item("4", "Volume", self.terminal("volume"),
@@ -1679,9 +1679,11 @@ class ToolsSystemScreen(MenuScreen):
         items: list[Optional[Item]] = [
             Item("1", "System Info (Debug)", self.terminal("sysinfo"),
                  help="Hardware, drivers, screens and sound devices."),
+            Item("2", "Monitor Adjustments (DDC/CI)", self.terminal("monitor-settings"),
+                 help="Brightness, contrast and colors of built-in monitors, without their buttons."),
         ]
         if persistence()[0] == "saving":
-            items.append(Item("2", "Reset Saved Settings",
+            items.append(Item("3", "Reset Saved Settings",
                               confirm(self, "Clear all saved settings on this USB stick and reboot?",
                                       "reset-saved-settings", "tools/reset-saved-settings"),
                               help="Start fresh: clears what's saved on this USB stick, then reboots."))

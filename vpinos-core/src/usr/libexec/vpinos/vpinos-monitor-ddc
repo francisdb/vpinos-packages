@@ -1,0 +1,303 @@
+#!/usr/bin/python3 -I
+"""Root helper of vpinos-monitor-settings: talks DDC/CI to the monitors.
+
+  vpinos-monitor-ddc list                     the monitors that are connected
+  vpinos-monitor-ddc get <i2c-N>              the six settings below
+  vpinos-monitor-ddc set <i2c-N> <code> <value>
+                                              change one, and read it back
+
+Answers with one line of JSON. Everything else (the screen, the saved
+values) is in vpinos-monitor-settings, which runs as the normal user. Only
+this part needs root, for /dev/i2c-*.
+
+It opens nothing but I2C buses of a graphics card, and changes nothing but
+the six settings in CODES. The mainboard's SMBus is never touched: the
+memory modules' SPD chips are on it.
+"""
+import fcntl, glob, json, os, re, subprocess, sys, time
+
+# Brightness, contrast, color preset, red, green and blue gain.
+CODES = (0x10, 0x12, 0x14, 0x16, 0x18, 0x1A)
+PRESET = 0x14
+SYS = "/sys"
+DELAY = 0.06            # the DDC/CI standard asks for 40 to 50 ms
+I2C_SLAVE, I2C_SLAVE_FORCE = 0x0703, 0x0706
+
+
+class NoAnswer(Exception):
+    pass
+
+
+class Unsupported(Exception):
+    pass
+
+
+class Bus:
+    def __init__(self, name):
+        self.fd = os.open("/dev/" + name, os.O_RDWR)
+
+    def address(self, a):
+        try:
+            fcntl.ioctl(self.fd, I2C_SLAVE, a)
+        except OSError:
+            fcntl.ioctl(self.fd, I2C_SLAVE_FORCE, a)
+
+    def write(self, b):
+        os.write(self.fd, bytes(b))
+
+    def read(self, n):
+        return os.read(self.fd, n)
+
+
+# ---------------------------------------------------------------- which buses
+
+def number(name):
+    return int(name.rsplit("-", 1)[1])
+
+
+def connectors():
+    """The connected outputs: name, EDID and the I2C buses linked to them.
+
+    AMD and Intel link a connector to its bus, either as a folder in it
+    (DisplayPort's AUX channel) or as "ddc". NVIDIA's driver has no link."""
+    found = []
+    for p in sorted(glob.glob(SYS + "/class/drm/card*-*")):
+        try:
+            with open(p + "/status") as f:
+                if f.read().strip() != "connected":
+                    continue
+        except OSError:
+            continue
+        try:
+            with open(p + "/edid", "rb") as f:
+                edid = f.read(128)
+        except OSError:
+            edid = b""
+        buses = sorted((os.path.basename(b) for b in glob.glob(p + "/i2c-*")), key=number)
+        if os.path.exists(p + "/ddc"):
+            ddc = os.path.basename(os.path.realpath(p + "/ddc"))
+            if re.fullmatch(r"i2c-\d+", ddc) and ddc not in buses:
+                buses.append(ddc)
+        card = os.path.basename(p).split("-", 1)[0]
+        found.append({"name": os.path.basename(p).split("-", 1)[1], "edid": edid, "buses": buses,
+                      "gpu": os.path.realpath("%s/class/drm/%s/device" % (SYS, card))})
+    return found
+
+
+def buses():
+    """[(bus, connector or "")]: the linked ones, then by name for a graphics
+    card where a connected output has no link: all of them with NVIDIA's
+    driver, HDMI and DVI with nouveau."""
+    out = connectors()
+    linked = [(b, c["name"]) for c in out for b in c["buses"]]
+    done = {c["gpu"] for c in out} - {c["gpu"] for c in out if not c["buses"]}
+    known = {b for b, _ in linked}
+    byname = []
+    for p in sorted(glob.glob(SYS + "/class/i2c-dev/i2c-*"), key=number):
+        b = os.path.basename(p)
+        try:
+            with open(p + "/name") as f:
+                name = f.read().strip()
+        except OSError:
+            continue
+        if b in known or not re.search(r"nvidia|nvkm|amdgpu|radeon|i915", name, re.I) or "smu" in name.lower():
+            continue
+        if any(os.path.realpath(p + "/device").startswith(g + "/") for g in done):
+            continue
+        byname.append((b, ""))
+    return linked + byname
+
+
+# --------------------------------------------------------------------- DDC/CI
+
+def request(bus, data, n):
+    """Send, and return the answer's data. Monitors miss a message now and
+    then, so this tries five times."""
+    b = [0x51, 0x80 | len(data)] + list(data)
+    p = 0x6E
+    for x in b:
+        p ^= x
+    error = None
+    for attempt in range(5):
+        try:
+            bus.write(b + [p])
+            time.sleep(DELAY)
+            if not n:
+                return b""
+            r = bus.read(n)
+            # A length of 0 is the monitor saying "not ready yet".
+            if len(r) < 3 or r[0] != 0x6E or not r[1] & 0x80 or r[1] == 0x80:
+                raise OSError("empty reply")
+            r = r[:2 + (r[1] & 0x7F) + 1]
+            q = 0x50
+            for x in r:
+                q ^= x
+            if q:
+                raise OSError("checksum")
+            return r[2:-1]
+        except OSError as e:
+            error = e
+            time.sleep(DELAY * (2 + attempt))
+    raise NoAnswer(str(error))
+
+
+def get(bus, code):
+    r = request(bus, [0x01, code], 11)
+    if len(r) < 8 or r[0] != 0x02 or r[2] != code:
+        raise NoAnswer("wrong reply")
+    if r[1]:
+        raise Unsupported()
+    value = r[6] << 8 | r[7]
+    return (value & 0xFF if code == PRESET else value), r[4] << 8 | r[5]
+
+
+def put(bus, code, value):
+    """Set it, and return what the monitor has afterwards. Some take a
+    moment, so a different value is only believed the third time."""
+    request(bus, [0x03, code, value >> 8, value & 255], 0)
+    time.sleep(0.4 if code == PRESET else DELAY)
+    for attempt in range(3):
+        now, _ = get(bus, code)
+        if now == value:
+            break
+        time.sleep(0.15)
+    return now
+
+
+def presets(bus):
+    """The color presets the monitor says it has."""
+    text, offset = b"", 0
+    while offset < 4096:
+        r = request(bus, [0xF3, offset >> 8, offset & 255], 38)
+        if len(r) < 3 or r[0] != 0xE3 or r[1] << 8 | r[2] != offset:
+            raise NoAnswer("capabilities")
+        if len(r) == 3:
+            break
+        text += r[3:]
+        offset += len(r) - 3
+    m = re.search(r"\b14\s*\(([0-9A-Fa-f ]+)\)", text.decode("latin-1"))
+    return [int(x, 16) for x in m[1].split()] if m else []
+
+
+def read_edid(bus):
+    bus.address(0x50)
+    bus.write([0])
+    e = bus.read(128)
+    bus.address(0x37)
+    if len(e) < 128 or e[:8] != b"\0\xff\xff\xff\xff\xff\xff\0":
+        raise OSError("no monitor")
+    return e
+
+
+def monitor_name(e):
+    for i in (54, 72, 90, 108):
+        if e[i:i + 4] == b"\0\0\0\xfc":
+            return e[i + 5:i + 18].decode("latin-1").split("\n")[0].strip()
+    v = e[8] << 8 | e[9]
+    return "".join(chr(64 + (v >> s & 31)) for s in (10, 5, 0))
+
+
+# ------------------------------------------------------------------- commands
+
+def cmd_list():
+    out, seen = connectors(), []
+    for name, connector in buses():
+        try:
+            bus = Bus(name)
+            e = read_edid(bus)
+        except OSError:
+            continue
+        seen.append([name, connector, e, bus])
+    monitors = []
+    for name, connector, e, bus in seen:
+        # What tells two identical monitors apart. For a bus without a link
+        # always the bus, also when the connector can be found below: that
+        # depends on whether the other one is switched on.
+        port = connector or name
+        if not connector:
+            # No link: the EDID names the connector, unless two monitors
+            # share it. An output that has a link was found through it, so
+            # this is only another way to the same monitor.
+            same = [c for c in out if c["edid"] == e]
+            unlinked = [c for c in same if not c["buses"]]
+            if same and not unlinked and len(same) > 1:
+                continue
+            if len(unlinked or same) == 1:
+                connector = (unlinked or same)[0]["name"]
+        # The same monitor can answer on a second bus. That one only counts
+        # if the first can read the EDID but not control the monitor.
+        twice = [m for m in monitors if connector and m["connector"] == connector]
+        if any(m["ddc"] for m in twice):
+            continue
+        m = {"bus": name, "connector": connector, "port": port, "name": monitor_name(e),
+             "id": "%s-%s" % (monitor_name(e), e[8:16].hex()), "ddc": True, "presets": []}
+        try:
+            get(bus, 0x10)
+        except Unsupported:
+            pass
+        except NoAnswer:
+            m["ddc"] = False
+        if m["ddc"]:
+            try:
+                m["presets"] = presets(bus)
+            except NoAnswer:
+                pass
+        if twice:
+            if not m["ddc"]:
+                continue
+            monitors.remove(twice[0])
+        monitors.append(m)
+    return monitors
+
+
+def cmd_get(name):
+    bus = Bus(name)
+    bus.address(0x37)
+    result = {}
+    for code in CODES:
+        try:
+            value, top = get(bus, code)
+            result[str(code)] = {"value": value, "max": top}
+        except Unsupported:
+            result[str(code)] = {"error": "unsupported"}
+        except NoAnswer:
+            result[str(code)] = {"error": "no answer"}
+    return result
+
+
+def cmd_set(name, code, value):
+    bus = Bus(name)
+    bus.address(0x37)
+    return {"value": put(bus, code, value)}
+
+
+def main(args):
+    if args == ["list"]:
+        try:
+            subprocess.run(["modprobe", "i2c-dev"], capture_output=True)
+        except OSError:
+            pass
+        # Right after the module is loaded, the nodes need a moment.
+        for _ in range(20):
+            if glob.glob("/dev/i2c-*"):
+                break
+            time.sleep(0.1)
+        return cmd_list()
+    if len(args) in (2, 4) and args[0] == {2: "get", 4: "set"}[len(args)]:
+        if args[1] not in [b for b, _ in buses()]:
+            raise ValueError("%s is not a bus of a graphics card" % args[1])
+        if args[0] == "get":
+            return cmd_get(args[1])
+        code, value = int(args[2]), int(args[3])
+        if code not in CODES or not 0 <= value <= 0xFFFF:
+            raise ValueError("not one of the settings, or not a possible value")
+        return cmd_set(args[1], code, value)
+    raise ValueError("usage: vpinos-monitor-ddc list | get <i2c-N> | set <i2c-N> <code> <value>")
+
+
+if __name__ == "__main__":
+    try:
+        print(json.dumps(main(sys.argv[1:])))
+    except (NoAnswer, Unsupported, OSError, ValueError) as e:
+        print(json.dumps({"error": str(e) or type(e).__name__}))
+        sys.exit(1)

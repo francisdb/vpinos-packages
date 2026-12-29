@@ -942,6 +942,24 @@ action_sysinfo() {
     launch sysinfo /usr/libexec/vpinos/vpinos_sysinfo.py
 }
 
+# Runs in the menu's terminal, no Hyprland: the console's own white shows
+# what the colors do.
+action_monitor_settings() {
+    log "selected tools/monitor-settings"
+    clear
+    # Its --install, from before it was in this package, added a custom
+    # menu entry for a copy of its own.
+    if [ -e "$HOME/.config/vpinos/menu.d/monitor-settings.conf" ]; then
+        echo "Note: Monitor Adjustments is now part of VPinOS. The copy you added"
+        echo "yourself can go: delete ~/.config/vpinos/menu.d/monitor-settings.conf"
+        echo "(its Tools menu entry) and the two vpinos-monitor-* files."
+        pause
+        clear
+    fi
+    /usr/libexec/vpinos/vpinos-monitor-settings
+    log "vpinos-monitor-settings exited $?"
+}
+
 # Not in the image (big, amd64-only -- see vpinos-vpx-editor-setup.sh),
 # so the first use offers to install it. Launched as vpinos-launch's
 # "windowed" client: native Wayland, in the windowed Hyprland config,

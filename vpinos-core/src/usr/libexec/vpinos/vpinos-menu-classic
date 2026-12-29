@@ -938,9 +938,10 @@ tools_system_submenu() {
         echo "        Tools > System"
         echo "=============================="
         echo "1) System Info (Debug)"
+        echo "2) Monitor Adjustments (DDC/CI)"
         if [ "$(persistence_state)" = saving ]; then
             saved=1
-            echo "2) Reset Saved Settings"
+            echo "3) Reset Saved Settings"
         else
             saved=0
         fi
@@ -949,7 +950,8 @@ tools_system_submenu() {
         choose
         case "$choice" in
             1) action_sysinfo ;;
-            2)
+            2) action_monitor_settings ;;
+            3)
                 if [ "$saved" = 0 ]; then
                     invalid
                 elif confirm "Clear all saved settings on this USB stick and reboot?"; then

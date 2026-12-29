@@ -1,3 +1,17 @@
+vpinos-core (1.1.84) trixie; urgency=medium
+
+  * New: Tools > System > Monitor Adjustments (DDC/CI) sets the brightness,
+    contrast, color preset and red/green/blue of the monitors with the
+    keyboard, for screens whose buttons can't be reached once they are
+    built into a cabinet. The monitor keeps the settings, and O restores
+    the original ones. The monitor has to support DDC/CI: PC monitors
+    usually do, TVs and simple DMD panels often don't. Made by a VPinOS
+    user, thank you.
+  * On a live USB that saves its settings, Reset Saved Settings is now
+    number 3 in Tools > System.
+
+ -- Superhac <superhac007@gmail.com>  Tue, 29 Dec 2026 08:43:44 -0600
+
 vpinos-core (1.1.83) trixie; urgency=medium
 
   * A hung Visual Pinball no longer stays behind when its session ends

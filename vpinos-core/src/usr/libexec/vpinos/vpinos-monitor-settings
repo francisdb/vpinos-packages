@@ -1,0 +1,376 @@
+#!/usr/bin/python3
+"""Adjust the cabinet's monitors with the keyboard, over DDC/CI.
+
+vpinos-menu's Tools > System > Monitor Adjustments (DDC/CI).
+
+Brightness, contrast, red/green/blue gain and color preset, for monitors
+whose buttons can't be reached once they are built into a cabinet. Works
+offline and needs nothing but Python.
+
+Runs as the normal user. vpinos-monitor-ddc, in the same folder, talks to
+the monitors and is started through sudo.
+
+What O restores is in monitor-settings.json, per monitor: the color preset
+it had, and the values of every preset this tool has been in, as they were
+before its first change ("presets").
+"""
+import copy, json, os, re, select, subprocess, sys, termios, time, tty
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+HELPER = os.path.join(HERE, "vpinos-monitor-ddc")
+CONFIG_DIR = os.path.join(os.path.expanduser("~"), ".config", "vpinos")
+VALUES, LOG = os.path.join(CONFIG_DIR, "monitor-settings.json"), os.path.join(CONFIG_DIR, "monitor-settings.log")
+BRIGHTNESS, CONTRAST, PRESET, RED, GREEN, BLUE = 0x10, 0x12, 0x14, 0x16, 0x18, 0x1A
+RGB = (RED, GREEN, BLUE)
+FIELDS = [(BRIGHTNESS, "Brightness"), (CONTRAST, "Contrast"), (RED, "Red"), (GREEN, "Green"), (BLUE, "Blue"), (PRESET, "Color preset")]
+NAMES = dict(FIELDS)
+PRESETS = {1: "sRGB", 2: "Native", 3: "4000 K", 4: "5000 K", 5: "6500 K", 6: "7500 K", 7: "8200 K", 8: "9300 K", 9: "10000 K", 10: "11500 K",
+           11: "User 1", 12: "User 2", 13: "User 3"}
+USER_PRESETS = (11, 12, 13)
+IGNORED = "the monitor ignored it"
+# An LG HDR 4K takes brightness, but neither contrast nor the preset.
+IGNORED_HINT = " Its picture mode may lock this. Try Custom or User in the monitor's own menu."
+
+
+def log(text):
+    try:
+        with open(LOG, "a") as f:
+            f.write(time.strftime("%H:%M:%S ") + text + "\n")
+    except OSError:
+        pass
+
+
+class HelperError(Exception):
+    pass
+
+
+def helper(*args):
+    """Run vpinos-monitor-ddc as root and return its answer."""
+    command = [HELPER] + [str(a) for a in args]
+    if os.geteuid():
+        command = ["sudo", "-n"] + command
+    r = subprocess.run(command, capture_output=True, text=True)
+    if r.returncode and not r.stdout and os.geteuid():
+        # Without the package's sudoers line, sudo wants the password.
+        print("\r\n", end="", flush=True)
+        state = termios.tcgetattr(0)
+        subprocess.run(["stty", "sane"])
+        subprocess.run(["sudo", "-v"])
+        termios.tcsetattr(0, termios.TCSADRAIN, state)
+        r = subprocess.run(command, capture_output=True, text=True)
+    try:
+        answer = json.loads(r.stdout)
+    except ValueError:
+        raise HelperError(r.stderr.strip() or "no answer from vpinos-monitor-ddc")
+    if r.returncode:
+        raise HelperError(answer.get("error", ""))
+    return answer
+
+
+# ------------------------------------------------------------------ monitors
+
+class Monitor:
+    def __init__(self, info, key, saved):
+        self.bus, self.name, self.presets = info["bus"], info["name"], info["presets"]
+        self.where = info["connector"] or info["bus"]
+        self.value, self.max, self.missing = {}, {}, []
+        # Written by the first version of this tool.
+        if "original" in saved.get(key, {}):
+            old = saved[key].pop("original")
+            saved[key] = {"preset": old.get(str(PRESET)), "presets": {str(old.get(str(PRESET))): old}}
+        self.saved = saved.setdefault(key, {"preset": None, "presets": {}})
+
+    def read(self):
+        """Read everything, and remember what was never seen before."""
+        answer = helper("get", self.bus)
+        self.value, self.missing = {}, []
+        for code, _ in FIELDS:
+            a = answer[str(code)]
+            if "value" in a:
+                self.value[code], self.max[code] = a["value"], a["max"]
+            elif a["error"] != "unsupported":
+                self.missing.append(code)
+        log("%s (%s) %s max %s missing %s" % (self.name, self.where, self.value, self.max, self.missing))
+        if PRESET in self.missing:
+            return          # which preset these values belong to isn't known
+        preset = self.value.get(PRESET)
+        if self.saved["preset"] is None:
+            self.saved["preset"] = preset
+        # setdefault: a value that is missing here was never changed either,
+        # because change() needs to know it first.
+        values = self.saved["presets"].setdefault(str(preset), {})
+        for code, value in self.value.items():
+            values.setdefault(str(code), value)
+
+    def change(self, code, value):
+        """Set one value. Returns "" or what went wrong."""
+        now = helper("set", self.bus, code, value)["value"]
+        before, self.value[code] = self.value.get(code), now
+        log("%s: %s %s -> %s, reads %s" % (self.name, NAMES[code], before, value, now))
+        if now == value:
+            return ""
+        shown = PRESETS.get(now, now) if code == PRESET else now
+        if now == before:
+            return "%s: %s, still %s." % (NAMES[code], IGNORED, shown)
+        return "%s: the monitor made it %s." % (NAMES[code], shown)
+
+    def switch(self, preset, save):
+        """Go to a color preset, and save its values before anything in it
+        is changed."""
+        problem = self.change(PRESET, preset)
+        self.read()
+        save()
+        return problem
+
+    def allow_rgb(self, save):
+        """Most monitors only take red, green and blue in a user preset, and
+        some go there by themselves. So go there first, to save the values
+        it has. Returns (whether they can be changed now, a message)."""
+        now = self.value.get(PRESET)
+        if now is None or now in USER_PRESETS:
+            return True, ""
+        if self.presets:
+            target = next((p for p in USER_PRESETS if p in self.presets), None)
+        else:
+            target = USER_PRESETS[0]        # it didn't say which it has
+        if target is None:
+            return True, ""
+        problem = self.switch(target, save)
+        if self.missing:
+            return False, "Not every value could be read. R tries again."
+        if problem and self.value.get(PRESET) not in USER_PRESETS:
+            return False, problem + " Red, green and blue need a user preset."
+        return True, problem or "Switched to %s, for red, green and blue. O restores its old values too." % PRESETS[target]
+
+    def restore(self, save):
+        """Every preset gets its old values back, the one the monitor was in
+        at first comes last and stays."""
+        self.read()         # it may have been changed with its own buttons
+        if PRESET in self.missing:
+            return "The color preset couldn't be read yet. R tries again."
+        problems, first = [], self.saved["preset"]
+        order = sorted(self.saved["presets"], key=lambda p: p == str(first))
+        for p in order:
+            old = {int(c): v for c, v in self.saved["presets"][p].items()}
+            if p != "None" and self.value.get(PRESET) != int(p):
+                problem = self.switch(int(p), save)
+                if problem:
+                    # In the wrong preset now, so don't write there.
+                    problems.append(problem)
+                    continue
+            for code in (RED, GREEN, BLUE, BRIGHTNESS, CONTRAST):
+                if code in old and code in self.value and self.value[code] != old[code]:
+                    problems.append(self.change(code, old[code]))
+        self.read()
+        problems = [x for x in problems if x]
+        return "Restored, except: " + " ".join(problems) if problems else "Original values restored."
+
+    def warm(self, save):
+        if self.missing:
+            return "Not every value could be read. R tries again."
+        ok, note = self.allow_rgb(save)
+        if not ok:
+            return note
+        if not all(c in self.value for c in RGB):
+            return "Red, green and blue can't be changed here. Try the color preset instead (a lower K value is warmer)."
+        red = self.value[RED]
+        problems = [self.change(GREEN, round(red * 0.95)), self.change(BLUE, round(red * 0.82))]
+        problems = [x for x in problems if x]
+        return " ".join(problems) or "Warm: green at 95 % and blue at 82 % of red. " + note
+
+
+def saved_key(info, found, saved):
+    """The monitor's entry in monitor-settings.json: what it is, and where
+    it's plugged in. Many have no serial number, so two identical ones only
+    differ in that, and always using it keeps the entries apart when one of
+    them is off.
+
+    A monitor that isn't known at this port gets a copy of the entry it has
+    at another one: its cable was moved, and what it reads now may already
+    be changed. Not when there are two of them: then it's the other one."""
+    key = "%s@%s" % (info["id"], info["port"])
+    if key not in saved and sum(x["id"] == info["id"] for x in found) == 1:
+        for k in saved:
+            if k == info["id"] or k.startswith(info["id"] + "@"):
+                saved[key] = copy.deepcopy(saved[k])
+                break
+    return key
+
+
+def find_monitors(saved):
+    monitors, silent = [], []
+    found = helper("list")
+    for info in found:
+        key = saved_key(info, found, saved)
+        log("%s %s" % (key, info))
+        if not info["ddc"]:
+            silent.append(info["name"])
+            continue
+        m = Monitor(info, key, saved)
+        m.read()
+        monitors.append(m)
+    return monitors, silent
+
+
+# -------------------------------------------------------------------- screen
+
+ARROWS = {b"A": "up", b"B": "down", b"C": "right", b"D": "left"}
+# An arrow key, any other escape sequence (function keys, Home, Alt+key), or
+# a plain key. The second kind is dropped as a whole: F1 is ESC O P, and its
+# "O" would restore the original values.
+KEYS = re.compile(rb"\x1b[\[O]([ABCD])|\x1b(?:\[\[.|\[[0-9;?]*[ -/]*[@-~]|O.|[^\[O\x1b])?|(.)", re.S)
+UNFINISHED = re.compile(rb"\x1b(?:\[\[?[0-9;?]*|O)?\Z")
+
+
+def read_keys():
+    """The keys pressed so far. A held arrow key becomes one big step, so
+    the screen doesn't lag behind."""
+    b = os.read(0, 1)
+    while select.select([0], [], [], 0.02)[0] and len(b) < 256:
+        b += os.read(0, 256)
+    # Over a slow connection, the rest of a sequence can come later.
+    while UNFINISHED.search(b) and select.select([0], [], [], 0.1)[0]:
+        b += os.read(0, 1)
+    keys = []
+    for m in KEYS.finditer(b):
+        if not m[1] and not m[2]:
+            continue
+        k = ARROWS[m[1]] if m[1] else m[2].decode("latin-1").lower()
+        if keys and keys[-1][0] == k and k in ("left", "right"):
+            keys[-1][1] += 1
+        else:
+            keys.append([k, 1])
+    return keys
+
+
+def draw(monitors, i, row, text):
+    m = monitors[i]
+    a = ["\x1b[2J\x1b[H", "MONITOR ADJUSTMENTS (DDC/CI)", "", "Monitor %d of %d: %s (%s)" % (i + 1, len(monitors), m.name, m.where), ""]
+    for z, (c, n) in enumerate(FIELDS):
+        arrow = "->" if z == row else "  "
+        if c in m.missing:
+            a.append(" %s %-12s couldn't be read, R tries again" % (arrow, n))
+        elif c not in m.value:
+            a.append(" %s %-12s not available" % (arrow, n))
+        elif c == PRESET:
+            a.append(" %s %-12s %s" % (arrow, n, PRESETS.get(m.value[c], str(m.value[c]))))
+        else:
+            v, x = m.value[c], max(1, m.max[c])
+            a.append(" %s %-12s %3d of %3d  [%-25s]" % (arrow, n, v, x, "#" * round(25 * min(v, x) / x)))
+    a += ["", " Up/Down     select", " Left/Right  change", " W    warm colors (less blue)", " O    restore the original values", " R    read the monitor again"]
+    if len(monitors) > 1:
+        a.append(" Tab  next monitor")
+    a += [" Q    done, the monitor keeps the settings", "", " \x1b[47;30m  WHITE: should look like real paper, not bluish           \x1b[0m",
+          " \x1b[107;30m  BRIGHT WHITE                                             \x1b[0m", "", " " + text]
+    sys.stdout.write("\r\n".join(a) + "\r\n")
+    sys.stdout.flush()
+
+
+def step(m, code, steps, save):
+    """Left or right on one row. Returns the message to show."""
+    # What O should bring back has to be known before anything is changed.
+    if code in m.missing or PRESET in m.missing:
+        return "It couldn't be read yet. R tries again."
+    if code not in m.value:
+        return ""
+    if code == PRESET:
+        if not m.presets:
+            return "This monitor doesn't say which presets it has."
+        k = m.presets.index(m.value[code]) if m.value[code] in m.presets else 0
+        return m.switch(m.presets[(k + steps) % len(m.presets)], save)
+    note = ""
+    if code in RGB:
+        ok, note = m.allow_rgb(save)
+        if not ok or code not in m.value:
+            return note
+    # Never fully dark: below 5 % nothing could be read any more. One that
+    # is there already stays where it is.
+    size, low = max(1, m.max[code] // 50), round(m.max[code] * 0.05)
+    target = min(m.max[code], m.value[code] + steps * size)
+    if steps < 0:
+        target = max(target, min(low, m.value[code]))
+    if target == m.value[code]:
+        return note
+    return m.change(code, target) or note
+
+
+def run(monitors, save):
+    i, row, text = 0, 0, ""
+    if any(m.missing for m in monitors):
+        text = "Some values couldn't be read. R tries again."
+    while True:
+        m = monitors[i]
+        draw(monitors, i, row, text)
+        text = ""
+        for key, count in read_keys():
+            m = monitors[i]
+            try:
+                if key in ("q", "\x03"):
+                    return
+                elif key == "\t":
+                    i = (i + 1) % len(monitors)
+                elif key == "up":
+                    row = (row - 1) % len(FIELDS)
+                elif key == "down":
+                    row = (row + 1) % len(FIELDS)
+                elif key in ("left", "right"):
+                    text = step(m, FIELDS[row][0], count if key == "right" else -count, save)
+                elif key == "w":
+                    text = m.warm(save)
+                elif key == "o":
+                    text = m.restore(save)
+                elif key == "r":
+                    m.read()
+                    save()
+                    text = "Some values still couldn't be read." if m.missing else "Read again."
+                if IGNORED in text and IGNORED_HINT not in text:
+                    text += IGNORED_HINT
+            except HelperError as e:
+                text = "The monitor didn't answer (%s). Just try again." % e
+                log(text)
+
+
+def main():
+    os.makedirs(CONFIG_DIR, exist_ok=True)
+    try:
+        os.remove(LOG)
+    except OSError:
+        pass
+    try:
+        with open(VALUES) as f:
+            saved = json.load(f)
+    except (OSError, ValueError):
+        saved = {}
+
+    def save():
+        with open(VALUES + ".new", "w") as f:
+            json.dump(saved, f, indent=1)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(VALUES + ".new", VALUES)
+
+    print("Looking for monitors ...")
+    try:
+        monitors, silent = find_monitors(saved)
+    except HelperError as e:
+        monitors, silent = [], []
+        print("\n%s" % e)
+    for name in silent:
+        print("  %s can't be controlled (DDC/CI switched off in the monitor's own menu?)" % name)
+    if not monitors:
+        print("\nNo monitor that can be controlled. Details: " + LOG)
+        input("Press Enter ...")
+        return
+    save()
+    state = termios.tcgetattr(0)
+    tty.setraw(0)
+    try:
+        run(monitors, save)
+    finally:
+        termios.tcsetattr(0, termios.TCSADRAIN, state)
+    save()
+    print("\nSaved.")
+
+
+if __name__ == "__main__":
+    main()

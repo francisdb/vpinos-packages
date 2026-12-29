@@ -150,3 +150,10 @@
 # every other rule above.
 %sudo ALL=(ALL) NOPASSWD: /usr/libexec/vpinos/vpinos-remote-control.sh on
 %sudo ALL=(ALL) NOPASSWD: /usr/libexec/vpinos/vpinos-remote-control.sh off
+
+# vpinos-menu's Tools > System > "Monitor Adjustments (DDC/CI)" option --
+# /dev/i2c-* needs root. The helper only opens the graphics card's I2C
+# buses, only sets brightness, contrast, color preset, red, green and blue
+# (never power or input), and writes no files; the screen and the saved
+# values run as the user (vpinos-monitor-settings).
+%sudo ALL=(ALL) NOPASSWD: /usr/libexec/vpinos/vpinos-monitor-ddc
